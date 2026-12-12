@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en" class="music-booting">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#141414" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+		<meta name="application-name" content="Buzz" />
+		<meta name="apple-mobile-web-app-title" content="Buzz" />
+		<meta name="text-scale" content="scale" />
+		<meta name="format-detection" content="telephone=no" />
+		<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg" data-music-icon="svg" />
+		<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" data-music-icon="png32" />
+		<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" data-music-icon="png16" />
+		<link rel="shortcut icon" href="/favicon.ico" data-music-icon="ico" />
+		<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" data-music-apple-icon />
+		<link rel="manifest" href="/manifest.webmanifest" data-music-manifest />
+		<script>
+			// A guest link carries a bearer secret in its fragment. Take it out of
+			// the address bar and this history entry before any app code (or the
+			// router) can see it. It is kept only as a read-once, non-enumerable
+			// property for the guest page and is never written to storage. A browser
+			// may already have recorded the first address in its own history, so
+			// links are short-lived and can be rotated.
+			(() => {
+				// <guest-link-entry>
+				/**
+				 * @param {string} pathname
+				 * @param {string} search
+				 * @param {string} hash
+				 * @returns {{ party: boolean, guest: boolean, strip: boolean, invite: string }}
+				 *   party: the Party page (with or without a trailing slash); guest: `guest=1`
+				 *   appears exactly once; strip: a fragment here must leave the address bar;
+				 *   invite: a well-formed guest invite from a guest link's fragment, else ''.
+				 */
+				function guestLinkEntry(pathname, search, hash) {
+					const none = { party: false, guest: false, strip: false, invite: '' };
+					if (pathname !== '/party' && pathname !== '/party/') return none;
+					const flags = new URLSearchParams(search).getAll('guest');
+					const guest = flags.length === 1 && flags[0] === '1';
+					let secret = hash.charAt(0) === '#' ? hash.slice(1) : hash;
+					try {
+						secret = decodeURIComponent(secret);
+					} catch {
+						secret = '';
+					}
+					const invite = /^pg_[A-Za-z0-9_-]{16,200}$/.test(secret) ? secret : '';
+					const looksLikeInvite = secret.slice(0, 3) === 'pg_' || hash.slice(1, 4) === 'pg_';
+					const strip = hash !== '' && (guest || looksLikeInvite);
+					return { party: true, guest, strip, invite: guest ? invite : '' };
+				}
+				// </guest-link-entry>
+				try {
+					const { pathname, search, hash } = location;
+					const entry = guestLinkEntry(pathname, search, hash);
+					// No secret in this flag. The boot screen reads it to speak to guests.
+					if (entry.guest) document.documentElement.setAttribute('data-music-guest-link', '');
+					if (!entry.strip) return;
+					history.replaceState(history.state, '', pathname + search);
+					if (entry.invite) {
+						Object.defineProperty(window, '__musicGuestInvite', {
+							value: entry.invite,
+							configurable: true,
+							enumerable: false,
+							writable: false
+						});
+					}
+				} catch {
+					// The page still works: it reads the fragment itself and strips it.
+				}
+			})();
+		</script>
+		<script>
+			(() => {
+			// Keep the first paint — boot colours, browser chrome, favicon, Home
+			// Screen icon and manifest links — aligned with the
+			// saved appearance in theme.svelte.ts. The cache is the same one the
+			// boot shell and theme store use. This compact map mirrors
+			// paletteColors() in theme-palettes.ts for the first run after an
+			// update, before a palette cache has boot tokens.
+			const BOOT = {
+				classic: {
+					day: { bg: '#f3f1e9', ink: '#1b231f', muted: '#57625c', line: '#1b231f24', accent: '#2f6a4f', accentHover: '#265740', accentInk: '#f8f6ee' },
+					night: { bg: '#151a18', ink: '#f4f3ee', muted: '#b2b4af', line: '#f4f3ee24', accent: '#bce5cf', accentHover: '#d9f2e4', accentInk: '#142c20' }
+				},
+				mono: {
+					day: { bg: '#f4f4f4', ink: '#191919', muted: '#525252', line: '#19191924', accent: '#2d2d2d', accentHover: '#161616', accentInk: '#ffffff' },
+					night: { bg: '#141414', ink: '#f5f5f5', muted: '#b8b8b8', line: '#f5f5f524', accent: '#ededed', accentHover: '#ffffff', accentInk: '#202020' }
+				},
+				ocean: {
+					day: { bg: '#edf4f7', ink: '#142630', muted: '#425e6b', line: '#14263024', accent: '#245877', accentHover: '#174664', accentInk: '#f8fcff' },
+					night: { bg: '#101c25', ink: '#edf6fa', muted: '#a8c2cd', line: '#edf6fa24', accent: '#a5d5f1', accentHover: '#c8e9fa', accentInk: '#152b3b' }
+				},
+				lilac: {
+					day: { bg: '#f4eff8', ink: '#281e32', muted: '#5d506a', line: '#281e3224', accent: '#65447f', accentHover: '#543469', accentInk: '#fff9ff' },
+					night: { bg: '#1b1623', ink: '#f6eff9', muted: '#c4b4ce', line: '#f6eff924', accent: '#dac2f0', accentHover: '#ebd7fc', accentInk: '#32223f' }
+				}
+			};
+			try {
+				const root = document.documentElement;
+				// One splash everywhere: the flat composition paints on every surface
+				// (browser tab, installed app, guest link). There is no OS launch
+				// image to swap with it. Set first so a storage failure keeps it.
+				root.dataset.musicSplash = 'true';
+				const account = JSON.parse(localStorage.getItem('music.account.v1') || 'null');
+				// Signed-out state (no authenticated cached account, a guest
+				// link) always boots System+Mono, ignoring any cached account
+				// mode/palette and the legacy local `music-theme` choice —
+				// that key is only the one-time migration seed read by the
+				// signed-in refresh in theme.svelte.ts. A returning signed-in
+				// account boots from its per-account cache (mode included),
+				// falling back to the legacy key only when the cache predates
+				// synced modes, and to System when neither exists.
+				const guestLink = root.hasAttribute('data-music-guest-link');
+				const authenticated = !guestLink && account?.authenticated === true &&
+					typeof account.accountKey === 'string';
+				let cached = null;
+				let palette = 'mono';
+				let mode = 'system';
+				const validMode = (value) =>
+					value === 'system' || value === 'light' || value === 'dark' ? value : null;
+				if (authenticated) {
+					cached = JSON.parse(localStorage.getItem('music.appearance.' + account.accountKey) || 'null');
+					mode = validMode(cached?.mode) || validMode(localStorage.getItem('music-theme')) || 'system';
+				}
+				const light = mode === 'light' ||
+					(mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+				const slot = light ? 'day' : 'night';
+				if (authenticated) {
+					const saved = cached?.palettes?.[slot];
+					if (saved === 'classic' || saved === 'mono' || saved === 'ocean' || saved === 'lilac') {
+						palette = saved;
+					}
+				}
+				root.dataset.theme = light ? 'light' : 'dark';
+				root.dataset.themeMode = mode;
+				if (light) {
+					document.querySelector('meta[name="theme-color"]').content = '#f4f4f4';
+					document.querySelector('meta[name="color-scheme"]').content = 'light';
+					document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = 'default';
+				}
+				const valid = (value) => typeof value === 'string' && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value);
+				const isBoot = (value) =>
+					value &&
+					valid(value.bg) && valid(value.ink) && valid(value.muted) && valid(value.line) &&
+					valid(value.accent) && valid(value.accentHover) && valid(value.accentInk);
+				const cachedBoot = cached?.[slot + 'Boot'];
+				const boot = isBoot(cachedBoot) ? cachedBoot : BOOT[palette][slot];
+				if (boot) {
+					const tokens = {
+						bg: '--boot-bg',
+						ink: '--boot-ink',
+						muted: '--boot-muted',
+						line: '--boot-line',
+						accent: '--boot-accent',
+						accentHover: '--boot-accent-hover',
+						accentInk: '--boot-accent-ink'
+					};
+					for (const [name, token] of Object.entries(tokens)) {
+						root.style.setProperty(token, boot[name]);
+					}
+					document.querySelector('meta[name="theme-color"]').content = boot.bg;
+				}
+				const icon = `/icons/favicon-${palette}-${slot}`;
+				const setHref = (selector, href) => {
+					const link = document.querySelector(selector);
+					if (link) link.setAttribute('href', href);
+				};
+				setHref('link[data-music-icon="svg"]', icon + '.svg');
+				setHref('link[data-music-icon="png32"]', icon + '-32.png');
+				setHref('link[data-music-icon="png16"]', icon + '-16.png');
+				setHref('link[data-music-icon="ico"]', icon + '.ico');
+				setHref(
+					'link[data-music-apple-icon]',
+					`/icons/apple-touch-icon-${palette}-${slot}.png`
+				);
+				setHref('link[data-music-manifest]', `/manifests/${palette}-${slot}.webmanifest`);
+			} catch {
+				// Storage can be unavailable; the stylesheet's Mono tokens and
+				// the metas above stand (the signed-out System+Mono default).
+			}
+			})();
+		</script>
+		%sveltekit.head%
+		<style>
+			html.music-booting {
+				overflow: hidden;
+				background: var(--boot-bg);
+				color: var(--boot-ink);
+				--boot-bg: #141414;
+				--boot-ink: #f5f5f5;
+				--boot-muted: #b8b8b8;
+				--boot-line: #f5f5f524;
+				--boot-accent: #ededed;
+				--boot-accent-ink: #202020;
+				--boot-accent-hover: #ffffff;
+			}
+
+			html.music-booting[data-theme='light'] {
+				--boot-bg: #f4f4f4;
+				--boot-ink: #191919;
+				--boot-muted: #525252;
+				--boot-line: #19191924;
+				--boot-accent: #2d2d2d;
+				--boot-accent-ink: #ffffff;
+				--boot-accent-hover: #161616;
+			}
+
+			/* Keep the app invisible and out of the accessibility tree until the
+			   hydrated shell is stable. It still lays out, so lazy images can load
+			   and the reveal does not create a second layout pass. The boot is the
+			   stable visible region. */
+			html.music-booting #svelte-root {
+				visibility: hidden !important;
+			}
+
+			#music-boot {
+				position: fixed;
+				inset: 0;
+				z-index: 1000;
+				display: grid;
+				place-items: center;
+				overflow: hidden;
+				padding: max(1.5rem, env(safe-area-inset-top, 0px))
+					max(1.5rem, env(safe-area-inset-right, 0px))
+					max(1.5rem, env(safe-area-inset-bottom, 0px))
+					max(1.5rem, env(safe-area-inset-left, 0px));
+				background: var(--boot-bg, #141414);
+				color: var(--boot-ink, #f5f5f5);
+				font-family: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', sans-serif;
+				text-rendering: optimizeLegibility;
+				-webkit-font-smoothing: antialiased;
+				transition: opacity 180ms ease;
+			}
+
+			#music-boot.music-boot--leaving {
+				opacity: 0;
+				pointer-events: none;
+			}
+
+			/* Freeze the breathing transform the moment the splash leaves, so
+			   the handoff size is exactly the launch size (no grow pulse). */
+			#music-boot.music-boot--leaving .music-boot__mark,
+			html[data-music-splash] #music-boot.music-boot--leaving .music-boot__mark {
+				animation: none;
+				transform: none;
+			}
+
+			/* Sign-in handoff: the page mark FLIPs from the splash tile rect
+			   (see the reveal script); everything else on the sign-in screen
+			   fades in below it. Transform/opacity only, so CLS stays 0. */
+			html.music-signin-entering .setup .form,
+			html.music-signin-entering .setup .secondary,
+			html.music-signin-entering .setup .quick,
+			html.music-signin-entering .intro h1,
+			html.music-signin-entering .intro p {
+				animation: music-signin-enter 280ms ease-out both;
+			}
+
+			@keyframes music-signin-enter {
+				from {
+					opacity: 0;
+				}
+				to {
+					opacity: 1;
+				}
+			}
+
+			/* Installed-PWA splash: the identical flat composition to the OS
+			   launch image (tile centred slightly above the optical centre,
+			   wordmark below, flat palette canvas — no vignette, gradient or
+			   tile shadow, matching the quantised launch PNGs). Numbers copy
+			   app-icon-spec.ts (SPLASH_*): tile 24% of the short edge, capped
+			   at 144px; centre at 44% of height; wordmark gap 22% and size 30%
+			   of the tile. The loading state is reserved space that fades in
+			   only after ~600ms, so the first paint matches the launch image
+			   and nothing moves. */
+			html[data-music-splash] #music-boot {
+				display: block;
+				padding: 0;
+				background: var(--boot-bg, #141414);
+			}
+
+			html[data-music-splash] .music-boot__inner {
+				--splash-tile: min(24vmin, 144px);
+				position: absolute;
+				left: 50%;
+				top: calc(44% - var(--splash-tile) * 0.5);
+				transform: translateX(-50%);
+				gap: calc(var(--splash-tile) * 0.22);
+			}
+
+			html[data-music-splash] .music-boot__mark {
+				width: var(--splash-tile);
+				height: var(--splash-tile);
+				border-radius: calc(var(--splash-tile) * 0.219);
+				animation: none;
+			}
+
+			html[data-music-splash] .music-boot__wordmark {
+				font-size: calc(var(--splash-tile) * 0.3);
+				font-weight: 600;
+				letter-spacing: -0.02em;
+				/* The grid row's ink sits ~1.8% of the tile above the flex
+				   margin's ink in the generated launch PNG; this margin puts
+				   the two ink bands on the same baseline (browser gate in
+				   tests/splash.spec.ts fails past 1 CSS px). */
+				margin-top: calc(var(--splash-tile) * 0.018);
+			}
+
+			.music-boot__progress {
+				display: none;
+			}
+
+			html[data-music-splash] .music-boot__progress {
+				display: block;
+				width: 120px;
+				height: 2px;
+				border-radius: 2px;
+				background: var(--boot-line, #f5f5f524);
+				overflow: hidden;
+				opacity: 0;
+				transition: opacity 180ms ease;
+			}
+
+			html[data-music-splash] #music-boot[data-loading='true'] .music-boot__progress {
+				opacity: 1;
+			}
+
+			.music-boot__progress > span {
+				display: block;
+				width: 40%;
+				height: 100%;
+				border-radius: 2px;
+				background: var(--boot-accent, #ededed);
+				animation: music-boot-progress 1.4s ease-in-out infinite;
+			}
+
+			@keyframes music-boot-progress {
+				from {
+					transform: translateX(-110%);
+				}
+				to {
+					transform: translateX(260%);
+				}
+			}
+
+			html[data-music-splash] .music-boot__status {
+				min-height: 1.24rem;
+				opacity: 0;
+				transition: opacity 180ms ease;
+			}
+
+			html[data-music-splash] #music-boot[data-loading='true'] .music-boot__status,
+			html[data-music-splash] #music-boot[data-stalled='true'] .music-boot__status {
+				opacity: 1;
+			}
+
+			html[data-music-splash] #music-boot[data-loading='true'] .music-boot__mark {
+				animation: music-splash-breathe 1.8s ease-in-out infinite;
+			}
+
+			html[data-music-splash] #music-boot[data-stalled='true'] .music-boot__mark {
+				animation: none;
+			}
+
+			@keyframes music-splash-breathe {
+				0%,
+				100% {
+					opacity: 0.88;
+					transform: scale(1);
+				}
+				50% {
+					opacity: 1;
+					transform: scale(1.04);
+				}
+			}
+
+			/* While the splash covers the app, the layout's separate
+			   "Preparing your music…" pill would duplicate the splash status;
+			   the splash carries the phase instead. */
+			html.music-booting[data-music-splash] .preparing-status {
+				display: none;
+			}
+
+			.music-boot__inner {
+				display: grid;
+				justify-items: center;
+				gap: 0.8rem;
+				text-align: center;
+			}
+
+			.music-boot__mark {
+				display: block;
+				width: 46px;
+				height: 46px;
+				border-radius: 10px;
+				overflow: hidden;
+				animation: music-boot-breathe 1.5s ease-in-out infinite;
+			}
+
+			.music-boot__mark svg {
+				display: block;
+				width: 100%;
+				height: 100%;
+			}
+
+			.music-boot__wordmark {
+				margin: 0;
+				font-size: 1.2rem;
+				font-weight: 740;
+				letter-spacing: -0.02em;
+				line-height: 1.1;
+			}
+
+			.music-boot__status {
+				margin: 0;
+				color: var(--boot-muted, #b8b8b8);
+				font-size: 0.88rem;
+				line-height: 1.4;
+			}
+
+			.music-boot__recovery {
+				display: grid;
+				justify-items: center;
+				gap: 0.65rem;
+				margin-top: 0.35rem;
+			}
+
+			.music-boot__recovery[hidden] {
+				display: none;
+			}
+
+			.music-boot__reload {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				min-height: 44px;
+				padding: 0 1.1rem;
+				border-radius: 999px;
+				background: var(--boot-accent, #ededed);
+				color: var(--boot-accent-ink, #202020);
+				font-size: 0.86rem;
+				font-weight: 700;
+				text-decoration: none;
+			}
+
+			@media (hover: hover) and (pointer: fine) {
+				.music-boot__reload:hover {
+					background: var(--boot-accent-hover, #ffffff);
+				}
+			}
+
+			.music-boot__reload:active {
+				background: var(--boot-accent-hover, #ffffff);
+			}
+
+			.music-boot[data-stalled='true'] .music-boot__mark {
+				animation: none;
+			}
+
+			@keyframes music-boot-breathe {
+				0%,
+				100% {
+					opacity: 0.88;
+					transform: scale(1);
+				}
+				50% {
+					opacity: 1;
+					transform: scale(1.045);
+				}
+			}
+
+			@media (prefers-reduced-motion: reduce) {
+				.music-boot__mark,
+				html[data-music-splash] #music-boot[data-loading='true'] .music-boot__mark {
+					animation: none;
+				}
+
+				.music-boot__progress > span {
+					animation: none;
+					width: 100%;
+					opacity: 0.55;
+				}
+
+				#music-boot {
+					transition: none;
+				}
+			}
+		</style>
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div id="music-boot" class="music-boot" role="status" aria-live="polite" aria-atomic="true">
+			<div class="music-boot__inner">
+				<span class="music-boot__mark" aria-hidden="true">
+					<svg viewBox="0 0 512 512" width="46" height="46">
+						<rect width="512" height="512" rx="112" fill="var(--boot-accent, #ededed)" />
+						<!-- Same glyph as APP_GLYPH_PATH in src/lib/state/app-icon-spec.ts;
+							tests/app-icons.unit.ts fails if the two drift apart. -->
+						<path
+							d="M 159.9 143.8 L 410.8 94.6 L 410.8 320.9 L 354.8 320.9 L 354.8 177.3 L 215.9 204.5 L 215.9 370 L 159.9 370 Z M 213.6 347.8 C 222.9 373.4 203.1 404.1 169.4 416.3 C 135.7 428.6 100.8 417.8 91.5 392.2 C 82.2 366.7 102 336 135.7 323.7 C 169.4 311.4 204.3 322.2 213.6 347.8 Z M 408.5 298.6 C 417.8 324.2 398 354.9 364.3 367.2 C 330.6 379.4 295.7 368.6 286.4 343.1 C 277.1 317.5 296.9 286.8 330.6 274.5 C 364.3 262.3 399.2 273.1 408.5 298.6 Z"
+							fill="var(--boot-accent-ink, #202020)"
+							stroke="var(--boot-accent-ink, #202020)"
+							stroke-width="13.4"
+							stroke-linejoin="round"
+						/>
+					</svg>
+				</span>
+				<p class="music-boot__wordmark">Buzz</p>
+				<div class="music-boot__progress" aria-hidden="true"><span></span></div>
+				<p class="music-boot__status" id="music-boot-status">Opening your music…</p>
+				<div class="music-boot__recovery" id="music-boot-recovery" hidden>
+					<p class="music-boot__status">Check your connection, then try again.</p>
+					<a class="music-boot__reload" href="/">Reload Buzz</a>
+				</div>
+				<noscript>
+					<p class="music-boot__status">Buzz needs JavaScript to play.</p>
+				</noscript>
+			</div>
+		</div>
+		<div id="svelte-root" style="display: contents" inert aria-busy="true">%sveltekit.body%</div>
+		<script>
+			(() => {
+				const boot = document.getElementById('music-boot');
+				const root = document.getElementById('svelte-root');
+				if (!boot || !root) return;
+
+				const status = document.getElementById('music-boot-status');
+				const recovery = document.getElementById('music-boot-recovery');
+				// A guest link never loads a library, so it must not say so, and a
+				// stalled boot must not send a guest into the member app.
+				if (document.documentElement.hasAttribute('data-music-guest-link')) {
+					if (status) status.textContent = 'Opening the party…';
+					const reload = document.querySelector('.music-boot__reload');
+					// The same address without its fragment. A guest who already joined
+					// comes back into the room; one who has not asks the host again.
+					if (reload) reload.setAttribute('href', location.pathname + location.search);
+				}
+				let observer = null;
+				let revealed = false;
+				let revealScheduled = false;
+				let slowTimer = null;
+				// Splash state. Timing copies app-icon-spec.ts
+				// (SPLASH_MIN_DISPLAY_MS / SPLASH_MAX_WAIT_MS /
+				// SPLASH_LOADING_DELAY_MS / SPLASH_FADE_MS); a unit test fails
+				// if the copies drift. Every surface uses this one splash.
+				const guestLink = document.documentElement.hasAttribute('data-music-guest-link');
+				const startedAt = performance.now();
+				let shellReady = false;
+				let homeReady = location.pathname !== '/';
+				let screenReady = false;
+				let loadTimer = null;
+				let capTimer = null;
+				let capReached = false;
+				const reducedMotion = () =>
+					matchMedia('(prefers-reduced-motion: reduce)').matches;
+				const setPhase = (text) => {
+					if (status) status.textContent = text;
+				};
+				if (!guestLink) {
+					setPhase(navigator.onLine ? 'Opening your music…' : 'Offline — showing saved music');
+				}
+				loadTimer = setTimeout(() => {
+					if (!revealed) boot.dataset.loading = 'true';
+				}, 600);
+				capTimer = setTimeout(() => {
+					capReached = true;
+					// Soft cap: never reveal onto a blank screen. Hold the
+					// splash until Home (or the sign-in screen) is ready, or
+					// a projection build finishes and then reports ready.
+					// The 10 s stalled notice with Reload still applies.
+					if (!projectionPreparing && shellReady && (homeReady || screenReady)) revealNow();
+				}, 4000);
+				window.addEventListener('offline', () => {
+					if (revealed) return;
+					setPhase('Offline — showing saved music');
+					boot.dataset.loading = 'true';
+				});
+				window.addEventListener('online', () => {
+					if (revealed || projectionPreparing) return;
+					setPhase('Opening your music…');
+				});
+				window.addEventListener('music:home-ready', () => {
+					homeReady = true;
+					tryReveal();
+				});
+				window.addEventListener('music:boot-ready', () => {
+					screenReady = true;
+					tryReveal();
+				});
+
+				const reveal = () => {
+					if (revealed) return;
+					revealed = true;
+					revealScheduled = false;
+					if (slowTimer !== null) clearTimeout(slowTimer);
+					if (loadTimer !== null) clearTimeout(loadTimer);
+					if (capTimer !== null) clearTimeout(capTimer);
+					if (observer) observer.disconnect();
+					// Decided when focus is about to move, not when the splash starts to
+					// leave: someone who tapped a field during the fade keeps it.
+					const focusApp = () => {
+						const active = document.activeElement;
+						return (
+							!active ||
+							active === document.body ||
+							active === root ||
+							boot.contains(active)
+						);
+					};
+					const focusHeading = () => {
+						if (!focusApp()) return;
+						const heading = root.querySelector('#main-content h1');
+						if (heading) {
+							heading.setAttribute('tabindex', '-1');
+							heading.focus({ preventScroll: true });
+						} else {
+							root.querySelector('#main-content')?.focus({ preventScroll: true });
+						}
+					};
+					// One continuous splash into sign-in: instead of crossfading
+					// two logos, the sign-in mark starts at the exact splash
+					// tile rect (FLIP inverse) and glides to its anchor while
+					// the splash tile hides and the form fades in below.
+					// Reduced motion skips the glide (instant landing).
+					const signinMark = root.querySelector('[data-signin-mark]');
+					const bootMark = boot.querySelector('.music-boot__mark');
+					let flipMs = 0;
+					if (
+						!reducedMotion() &&
+						signinMark instanceof HTMLElement &&
+						bootMark instanceof HTMLElement
+					) {
+						boot.classList.add('music-boot--leaving');
+						void boot.offsetHeight;
+						const from = bootMark.getBoundingClientRect();
+						const to = signinMark.getBoundingClientRect();
+						if (from.width > 0 && to.width > 0) {
+							const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+							const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+							flipMs = 280;
+							signinMark.style.transition = 'none';
+							signinMark.style.transformOrigin = 'center center';
+							signinMark.style.transform =
+								`translate(${dx}px, ${dy}px) scale(${from.width / to.width})`;
+							signinMark.style.willChange = 'transform';
+							bootMark.style.visibility = 'hidden';
+							document.documentElement.classList.add('music-signin-entering');
+							boot.style.transitionDuration = '280ms';
+						}
+					}
+					document.documentElement.classList.remove('music-booting');
+					root.removeAttribute('inert');
+					root.removeAttribute('aria-busy');
+					if (flipMs > 0 && signinMark instanceof HTMLElement) {
+						requestAnimationFrame(() =>
+							requestAnimationFrame(() => {
+								signinMark.style.transition =
+									'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)';
+								signinMark.style.transform = 'none';
+							})
+						);
+						setTimeout(() => {
+							signinMark.style.transition = '';
+							signinMark.style.transform = '';
+							signinMark.style.transformOrigin = '';
+							signinMark.style.willChange = '';
+							document.documentElement.classList.remove('music-signin-entering');
+							boot.remove();
+							requestAnimationFrame(focusHeading);
+						}, flipMs + 20);
+						return;
+					}
+					// Crossfade out (instant under reduced motion), then unmount
+					// so the splash costs nothing afterwards. Opacity only:
+					// the app underneath already laid out, so CLS stays 0.
+					const fadeMs = reducedMotion() ? 0 : 180;
+					boot.classList.add('music-boot--leaving');
+					setTimeout(() => {
+						boot.remove();
+						requestAnimationFrame(focusHeading);
+					}, fadeMs);
+				};
+				// The splash waits for the critical set (auth + Home + first art,
+				// already loading in parallel under the splash), with a 350ms
+				// minimum display and a soft 4s cap: past 4s it keeps holding
+				// rather than revealing onto a blank screen.
+				const revealNow = () => {
+					const wait = Math.max(0, 350 - (performance.now() - startedAt));
+					setTimeout(() => {
+						if (revealed || revealScheduled) return;
+						revealScheduled = true;
+						requestAnimationFrame(reveal);
+					}, wait);
+				};
+				const tryReveal = () => {
+					if (revealed || revealScheduled || !shellReady) return;
+					if (projectionPreparing) return;
+					if (!homeReady && !screenReady) return;
+					revealNow();
+				};
+				const ready = () => Boolean(root.querySelector('.app-nav, .setup, .guest-shell'));
+				const check = () => {
+					if (revealed || revealScheduled) return;
+					if (!shellReady && ready()) shellReady = true;
+					if (shellReady) tryReveal();
+				};
+
+				observer = new MutationObserver(check);
+				observer.observe(root, { childList: true, subtree: true });
+
+				const showSlowWarning = () => {
+					if (revealed) return;
+					boot.dataset.stalled = 'true';
+					if (status) status.textContent = 'Still loading. Check your connection.';
+					if (recovery) recovery.hidden = false;
+				};
+
+				const armSlowTimer = (delay) => {
+					if (slowTimer !== null) clearTimeout(slowTimer);
+					slowTimer = setTimeout(showSlowWarning, delay);
+				};
+
+				// The catalog loader reports a projection build so the boot shell
+				// can stay calm and wait instead of looking stuck at 10 seconds.
+				let projectionPreparing = false;
+				window.addEventListener('music:projection', (event) => {
+					const preparing = Boolean(event.detail && event.detail.preparing);
+					if (preparing === projectionPreparing || revealed) return;
+					projectionPreparing = preparing;
+					setPhase(
+						preparing
+							? 'Preparing your music…'
+							: navigator.onLine
+								? 'Opening your music…'
+								: 'Offline — showing saved music'
+					);
+					if (!preparing) {
+						if (capReached && shellReady && (homeReady || screenReady)) revealNow();
+						else tryReveal();
+					}
+					if (!boot.dataset.stalled) armSlowTimer(preparing ? 40_000 : 10_000);
+				});
+
+				armSlowTimer(10_000);
+
+				check();
+			})();
+		</script>
+	</body>
+</html>

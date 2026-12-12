@@ -1,0 +1,886 @@
+{
+  "version": "1",
+  "generatedAt": "2026-12-08T12:00:00Z",
+  "normalization": {
+    "unicodeForm": "NFKC",
+    "caseFold": "Unicode lowercase (Go strings.ToLower after NFKC)",
+    "whitespace": "trim; collapse Unicode White_Space runs to U+0020",
+    "punctuation": "preserve",
+    "diacritics": "preserve",
+    "emptyNames": "drop the association; never invent a name",
+    "albumArtist": "first non-empty AlbumArtists[].Name; fallback first non-empty ArtistItems[].Name",
+    "trackArtist": "first non-empty ArtistItems[].Name; fallback the album artist",
+    "multiValue": "never split on comma, slash, ampersand, or 'feat.'; use Jellyfin arrays",
+    "artistId": "art- + first 12 lowercase hex chars of SHA-256('artist' || 0x00 || libraryId || 0x00 || artistKey)",
+    "genreId": "gen- + first 12 lowercase hex chars of SHA-256('genre' || 0x00 || libraryId || 0x00 || genreKey)",
+    "sort": "normalizedName, then appId",
+    "displayCollision": "lexicographically smallest UTF-8 display name, then source item ID"
+  },
+  "library": {
+    "id": "lib-music",
+    "name": "Music"
+  },
+  "users": [
+    {
+      "id": "usr-a",
+      "name": "Demo A",
+      "favorites": ["trk-101", "trk-105"],
+      "history": [
+        {
+          "eventId": "evt-a-1",
+          "trackId": "trk-101",
+          "event": "complete",
+          "positionMs": 214000,
+          "at": "2026-12-07T20:00:00Z"
+        },
+        {
+          "eventId": "evt-a-2",
+          "trackId": "trk-102",
+          "event": "complete",
+          "positionMs": 198000,
+          "at": "2026-12-07T20:04:00Z"
+        },
+        {
+          "eventId": "evt-a-3",
+          "trackId": "trk-105",
+          "event": "complete",
+          "positionMs": 205000,
+          "at": "2026-12-07T20:08:00Z"
+        },
+        {
+          "eventId": "evt-a-4",
+          "trackId": "trk-109",
+          "event": "complete",
+          "positionMs": 232000,
+          "at": "2026-12-07T20:12:00Z"
+        }
+      ]
+    },
+    {
+      "id": "usr-b",
+      "name": "Demo B",
+      "favorites": ["trk-109", "trk-113"],
+      "history": []
+    }
+  ],
+  "artists": [
+    {
+      "id": "art-1",
+      "name": "Aster Vale",
+      "normalizedName": "aster vale",
+      "genres": ["gen-1", "gen-4"],
+      "artAlbumId": "alb-1"
+    },
+    {
+      "id": "art-2",
+      "name": "Brine Harbor",
+      "normalizedName": "brine harbor",
+      "genres": ["gen-1", "gen-3"],
+      "artAlbumId": "alb-2"
+    },
+    {
+      "id": "art-3",
+      "name": "Cinder Lantern",
+      "normalizedName": "cinder lantern",
+      "genres": ["gen-2", "gen-4"],
+      "artAlbumId": "alb-3"
+    },
+    {
+      "id": "art-4",
+      "name": "Dove Static",
+      "normalizedName": "dove static",
+      "genres": ["gen-3", "gen-4"],
+      "artAlbumId": "alb-4"
+    },
+    {
+      "id": "art-5",
+      "name": "Ember Orchard",
+      "normalizedName": "ember orchard",
+      "genres": ["gen-1", "gen-2"],
+      "artAlbumId": "alb-5"
+    },
+    {
+      "id": "art-6",
+      "name": "Fable Circuit",
+      "normalizedName": "fable circuit",
+      "genres": ["gen-3", "gen-2"],
+      "artAlbumId": "alb-6"
+    }
+  ],
+  "genres": [
+    {
+      "id": "gen-1",
+      "name": "Ambient Pop",
+      "normalizedName": "ambient pop",
+      "sourceNames": ["Ambient Pop", "ambient pop", "AMBIENT POP"]
+    },
+    {
+      "id": "gen-2",
+      "name": "Indie Folk",
+      "normalizedName": "indie folk",
+      "sourceNames": ["Indie Folk", "indie folk"]
+    },
+    {
+      "id": "gen-3",
+      "name": "Synth Wave",
+      "normalizedName": "synth wave",
+      "sourceNames": ["Synth Wave", "synth wave"]
+    },
+    {
+      "id": "gen-4",
+      "name": "Dream Rock",
+      "normalizedName": "dream rock",
+      "sourceNames": ["Dream Rock", "dream rock"]
+    }
+  ],
+  "albums": [
+    {
+      "id": "alb-1",
+      "title": "Glass Meridian",
+      "artistId": "art-1",
+      "year": 2024,
+      "genres": ["gen-1", "gen-4"],
+      "discCount": 1,
+      "artTag": "tag-alb-1",
+      "addedAt": "2026-06-01T00:00:00Z",
+      "hiddenFor": []
+    },
+    {
+      "id": "alb-2",
+      "title": "Tidal Notions",
+      "artistId": "art-2",
+      "year": 2025,
+      "genres": ["gen-1", "gen-3"],
+      "discCount": 1,
+      "artTag": "tag-alb-2",
+      "addedAt": "2026-07-01T00:00:00Z",
+      "hiddenFor": []
+    },
+    {
+      "id": "alb-3",
+      "title": "Lantern Hours",
+      "artistId": "art-3",
+      "year": 2023,
+      "genres": ["gen-2", "gen-4"],
+      "discCount": 1,
+      "artTag": "tag-alb-3",
+      "addedAt": "2026-08-01T00:00:00Z",
+      "hiddenFor": []
+    },
+    {
+      "id": "alb-4",
+      "title": "Quiet Geometry",
+      "artistId": "art-4",
+      "year": 2026,
+      "genres": ["gen-3", "gen-4"],
+      "discCount": 1,
+      "artTag": null,
+      "addedAt": "2026-09-01T00:00:00Z",
+      "hiddenFor": []
+    },
+    {
+      "id": "alb-5",
+      "title": "Orchard Static",
+      "artistId": "art-5",
+      "year": 2024,
+      "genres": ["gen-1", "gen-2"],
+      "discCount": 1,
+      "artTag": "tag-alb-5",
+      "addedAt": "2026-10-01T00:00:00Z",
+      "hiddenFor": ["usr-b"]
+    },
+    {
+      "id": "alb-6",
+      "title": "Circuit Bloom",
+      "artistId": "art-6",
+      "year": 2025,
+      "genres": ["gen-3", "gen-2"],
+      "discCount": 2,
+      "artTag": "tag-alb-6",
+      "addedAt": "2026-11-01T00:00:00Z",
+      "hiddenFor": []
+    }
+  ],
+  "tracks": [
+    {
+      "id": "trk-101",
+      "albumId": "alb-1",
+      "artistId": "art-1",
+      "title": "Glass Meridian",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 214000,
+      "genres": ["gen-1", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-102",
+      "albumId": "alb-1",
+      "artistId": "art-1",
+      "title": "Paper Orbit",
+      "disc": 1,
+      "no": 2,
+      "durationMs": 198000,
+      "genres": ["gen-1", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-103",
+      "albumId": "alb-1",
+      "artistId": "art-1",
+      "title": "Low Tide Letters",
+      "disc": 1,
+      "no": 3,
+      "durationMs": 246000,
+      "genres": ["gen-1", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-104",
+      "albumId": "alb-1",
+      "artistId": "art-1",
+      "title": "Meridian Reprise",
+      "disc": 1,
+      "no": 4,
+      "durationMs": 172000,
+      "genres": ["gen-1", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-105",
+      "albumId": "alb-2",
+      "artistId": "art-2",
+      "title": "Tidal Notions",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 205000,
+      "genres": ["gen-1", "gen-3"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-106",
+      "albumId": "alb-2",
+      "artistId": "art-2",
+      "title": "Salt Glass",
+      "disc": 1,
+      "no": 2,
+      "durationMs": 221000,
+      "genres": ["gen-1", "gen-3"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-107",
+      "albumId": "alb-2",
+      "artistId": "art-2",
+      "title": "Harbor Lights",
+      "disc": 1,
+      "no": 3,
+      "durationMs": 193000,
+      "genres": ["gen-1", "gen-3"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-108",
+      "albumId": "alb-2",
+      "artistId": "art-2",
+      "title": "Brine Bloom",
+      "disc": 1,
+      "no": 4,
+      "durationMs": 238000,
+      "genres": ["gen-1", "gen-3"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-109",
+      "albumId": "alb-3",
+      "artistId": "art-3",
+      "title": "Lantern Hours",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 232000,
+      "genres": ["gen-2", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-110",
+      "albumId": "alb-3",
+      "artistId": "art-3",
+      "title": "Cinder Path",
+      "disc": 1,
+      "no": 2,
+      "durationMs": 187000,
+      "genres": ["gen-2", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-111",
+      "albumId": "alb-3",
+      "artistId": "art-3",
+      "title": "Paper Lanterns Across the Long Blue Corridor",
+      "disc": 1,
+      "no": 3,
+      "durationMs": 264000,
+      "genres": ["gen-2", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-112",
+      "albumId": "alb-3",
+      "artistId": "art-3",
+      "title": "Folk Geometry",
+      "disc": 1,
+      "no": 4,
+      "durationMs": 209000,
+      "genres": ["gen-2", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-113",
+      "albumId": "alb-4",
+      "artistId": "art-4",
+      "title": "Quiet Geometry",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 218000,
+      "genres": ["gen-3", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-114",
+      "albumId": "alb-4",
+      "artistId": "art-4",
+      "title": "Static Halo",
+      "disc": 1,
+      "no": 2,
+      "durationMs": 195000,
+      "genres": ["gen-3", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-115",
+      "albumId": "alb-4",
+      "artistId": "art-4",
+      "title": "Dove Signal",
+      "disc": 1,
+      "no": 3,
+      "durationMs": 241000,
+      "genres": ["gen-3", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-116",
+      "albumId": "alb-4",
+      "artistId": "art-4",
+      "title": "Soft Collapse",
+      "disc": 1,
+      "no": 4,
+      "durationMs": 176000,
+      "genres": ["gen-3", "gen-4"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-117",
+      "albumId": "alb-5",
+      "artistId": "art-5",
+      "title": "Orchard Static",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 226000,
+      "genres": ["gen-1", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-118",
+      "albumId": "alb-5",
+      "artistId": "art-5",
+      "title": "Cider Moon",
+      "disc": 1,
+      "no": 2,
+      "durationMs": 201000,
+      "genres": ["gen-1", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-119",
+      "albumId": "alb-5",
+      "artistId": "art-5",
+      "title": "Лунный Сад",
+      "disc": 1,
+      "no": 3,
+      "durationMs": 249000,
+      "genres": ["gen-1", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-120",
+      "albumId": "alb-5",
+      "artistId": "art-5",
+      "title": "Fallow Year",
+      "disc": 1,
+      "no": 4,
+      "durationMs": 184000,
+      "genres": ["gen-1", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-121",
+      "albumId": "alb-6",
+      "artistId": "art-6",
+      "title": "Circuit Bloom",
+      "disc": 1,
+      "no": 1,
+      "durationMs": 212000,
+      "genres": ["gen-3", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": ["usr-b"]
+    },
+    {
+      "id": "trk-122",
+      "albumId": "alb-6",
+      "artistId": "art-6",
+      "title": "Copper Rain",
+      "disc": 2,
+      "no": 1,
+      "durationMs": 228000,
+      "genres": ["gen-3", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-123",
+      "albumId": "alb-6",
+      "artistId": "art-6",
+      "title": "Copper Rain (Reprise)",
+      "disc": 2,
+      "no": 1,
+      "durationMs": 141000,
+      "genres": ["gen-3", "gen-2"],
+      "playback": {
+        "container": "mp3",
+        "codec": "mp3",
+        "bitrateKbps": 192,
+        "sampleRateHz": 44100,
+        "channels": 2,
+        "supported": true
+      },
+      "hiddenFor": []
+    },
+    {
+      "id": "trk-124",
+      "albumId": "alb-6",
+      "artistId": "art-6",
+      "title": "Signal Moss",
+      "disc": 2,
+      "no": 2,
+      "durationMs": 205000,
+      "genres": ["gen-3", "gen-2"],
+      "playback": {
+        "container": "m4a",
+        "codec": "alac",
+        "bitrateKbps": 900,
+        "sampleRateHz": 48000,
+        "channels": 2,
+        "supported": false
+      },
+      "hiddenFor": []
+    }
+  ],
+  "fakeUpstream": {
+    "library": "jf-lib-music",
+    "users": {
+      "usr-a": "jf-user-a",
+      "usr-b": "jf-user-b"
+    },
+    "artists": {
+      "art-1": { "personId": "person-aster", "artistItemId": "artist-alpha" },
+      "art-2": { "personId": "person-brine", "artistItemId": "artist-bravo" },
+      "art-3": { "personId": "person-cinder", "artistItemId": "artist-charlie" },
+      "art-4": { "personId": "person-dove", "artistItemId": "artist-delta" },
+      "art-5": { "personId": "person-ember", "artistItemId": "artist-echo" },
+      "art-6": { "personId": "person-fable", "artistItemId": "artist-foxtrot" }
+    },
+    "genres": {
+      "gen-1": ["Ambient Pop", "ambient pop", "AMBIENT POP"],
+      "gen-2": ["Indie Folk", "indie folk"],
+      "gen-3": ["Synth Wave", "synth wave"],
+      "gen-4": ["Dream Rock", "dream rock"]
+    },
+    "albums": {
+      "alb-1": { "itemId": "jf-album-001", "albumArtistId": "jf-albumartist-001" },
+      "alb-2": { "itemId": "jf-album-002", "albumArtistId": "jf-albumartist-002" },
+      "alb-3": { "itemId": "jf-album-003", "albumArtistId": "jf-albumartist-003" },
+      "alb-4": { "itemId": "jf-album-004", "albumArtistId": "jf-albumartist-004" },
+      "alb-5": { "itemId": "jf-album-005", "albumArtistId": "jf-albumartist-005" },
+      "alb-6": { "itemId": "jf-album-006", "albumArtistId": "jf-albumartist-006" }
+    },
+    "tracks": {
+      "trk-101": { "itemId": "jf-track-101", "mediaSourceId": "jf-source-101" },
+      "trk-102": { "itemId": "jf-track-102", "mediaSourceId": "jf-source-102" },
+      "trk-103": { "itemId": "jf-track-103", "mediaSourceId": "jf-source-103" },
+      "trk-104": { "itemId": "jf-track-104", "mediaSourceId": "jf-source-104" },
+      "trk-105": { "itemId": "jf-track-105", "mediaSourceId": "jf-source-105" },
+      "trk-106": { "itemId": "jf-track-106", "mediaSourceId": "jf-source-106" },
+      "trk-107": { "itemId": "jf-track-107", "mediaSourceId": "jf-source-107" },
+      "trk-108": { "itemId": "jf-track-108", "mediaSourceId": "jf-source-108" },
+      "trk-109": { "itemId": "jf-track-109", "mediaSourceId": "jf-source-109" },
+      "trk-110": { "itemId": "jf-track-110", "mediaSourceId": "jf-source-110" },
+      "trk-111": { "itemId": "jf-track-111", "mediaSourceId": "jf-source-111" },
+      "trk-112": { "itemId": "jf-track-112", "mediaSourceId": "jf-source-112" },
+      "trk-113": { "itemId": "jf-track-113", "mediaSourceId": "jf-source-113" },
+      "trk-114": { "itemId": "jf-track-114", "mediaSourceId": "jf-source-114" },
+      "trk-115": { "itemId": "jf-track-115", "mediaSourceId": "jf-source-115" },
+      "trk-116": { "itemId": "jf-track-116", "mediaSourceId": "jf-source-116" },
+      "trk-117": { "itemId": "jf-track-117", "mediaSourceId": "jf-source-117" },
+      "trk-118": { "itemId": "jf-track-118", "mediaSourceId": "jf-source-118" },
+      "trk-119": { "itemId": "jf-track-119", "mediaSourceId": "jf-source-119" },
+      "trk-120": { "itemId": "jf-track-120", "mediaSourceId": "jf-source-120" },
+      "trk-121": { "itemId": "jf-track-121", "mediaSourceId": "jf-source-121" },
+      "trk-122": { "itemId": "jf-track-122", "mediaSourceId": "jf-source-122" },
+      "trk-123": { "itemId": "jf-track-123", "mediaSourceId": "jf-source-123" },
+      "trk-124": { "itemId": "jf-track-124", "mediaSourceId": "jf-source-124" }
+    },
+    "hidden": {
+      "usr-a": { "albums": [], "tracks": [] },
+      "usr-b": { "albums": ["alb-5"], "tracks": ["trk-121"] }
+    }
+  },
+  "scenarios": {
+    "home": {
+      "positive": {
+        "userId": "usr-a",
+        "continue": {
+          "trackId": "trk-103",
+          "positionMs": 96000,
+          "durationMs": 246000
+        },
+        "shelves": [
+          {
+            "id": "recently_added",
+            "kind": "recently_added",
+            "itemIds": ["trk-121", "trk-122", "trk-123", "trk-124"],
+            "reason": null,
+            "dismissible": false
+          },
+          {
+            "id": "recently_played",
+            "kind": "recently_played",
+            "itemIds": ["trk-109", "trk-105", "trk-102", "trk-101"],
+            "reason": "Played recently.",
+            "dismissible": true
+          },
+          {
+            "id": "because-artist-art-1",
+            "kind": "because_artist",
+            "itemIds": ["alb-2", "alb-3", "alb-4", "alb-5"],
+            "reason": "Because you played Aster Vale.",
+            "dismissible": true
+          },
+          {
+            "id": "genres",
+            "kind": "genres",
+            "itemIds": ["gen-1", "gen-2", "gen-3", "gen-4"],
+            "reason": null,
+            "dismissible": false
+          }
+        ],
+        "fallback": { "label": "All albums", "href": "/library/albums" }
+      },
+      "cold": {
+        "userId": "usr-b",
+        "continue": null,
+        "shelves": [
+          {
+            "id": "recently_added",
+            "kind": "recently_added",
+            "itemIds": ["trk-122", "trk-123", "trk-124", "trk-113"],
+            "reason": null,
+            "dismissible": false
+          },
+          {
+            "id": "genres",
+            "kind": "genres",
+            "itemIds": ["gen-1", "gen-2", "gen-3", "gen-4"],
+            "reason": null,
+            "dismissible": false
+          }
+        ],
+        "fallback": { "label": "All albums", "href": "/library/albums" }
+      }
+    },
+    "similar": {
+      "trk-101": {
+        "userId": "usr-a",
+        "request": { "trackId": "trk-101", "exclude": [] },
+        "expect": {
+          "itemIds": ["trk-106", "trk-110", "trk-113", "trk-117"],
+          "reason": "More like “Glass Meridian”."
+        }
+      }
+    },
+    "next": {
+      "trk-101": {
+        "userId": "usr-a",
+        "request": { "seedTrackId": "trk-101", "exclude": ["trk-106", "trk-107", "trk-108"] },
+        "expect": {
+          "itemIds": ["trk-110", "trk-113", "trk-117"],
+          "reason": "Keeps the same sound."
+        }
+      }
+    },
+    "playback": {
+      "direct": {
+        "userId": "usr-a",
+        "trackId": "trk-101",
+        "expect": {
+          "playMethod": "DirectPlay",
+          "mediaSourceId": "src-101",
+          "rangeSupported": true
+        }
+      },
+      "unsupported": {
+        "userId": "usr-a",
+        "trackId": "trk-124",
+        "expect": { "status": 415, "code": "unsupported_media" }
+      },
+      "sequence": {
+        "userId": "usr-a",
+        "playSessionId": "ps-seq-1",
+        "events": [
+          { "sequence": 1, "positionMs": 1000, "expectStatus": 204 },
+          { "sequence": 2, "positionMs": 5000, "expectStatus": 204 },
+          {
+            "sequence": 3,
+            "positionMs": 2000,
+            "expectStatus": 204,
+            "note": "backward seek lowers position but sequence increases"
+          },
+          {
+            "sequence": 3,
+            "positionMs": 2000,
+            "expectStatus": 204,
+            "note": "exact duplicate is idempotent"
+          },
+          {
+            "sequence": 2,
+            "positionMs": 3000,
+            "expectStatus": 409,
+            "expectCode": "conflict",
+            "note": "older sequence must be rejected"
+          }
+        ]
+      },
+      "reconnect": {
+        "userId": "usr-a",
+        "playSessionId": "ps-reconnect",
+        "expect": { "upstreamStarts": 1, "sameStreamUrl": true, "status": 206 }
+      },
+      "foreign": {
+        "userId": "usr-a",
+        "playSessionId": "ps-foreign",
+        "expect": { "status": 403, "code": "forbidden" }
+      },
+      "replaced": {
+        "userId": "usr-a",
+        "oldPlaySessionId": "ps-old",
+        "expect": { "streamStatus": 409, "code": "playback_replaced", "stopStatus": 204 }
+      }
+    },
+    "quickConnect": {
+      "flowId": "qc-flow-1",
+      "code": "482913",
+      "userId": "usr-a",
+      "expiresAt": "2026-12-08T12:10:00Z",
+      "lostResponse": {
+        "afterCompleteTransportError": "GET /auth/state first; if authenticated stop; else retry the original flow complete once; start a new flow only on 403/404/409/410",
+        "expect": { "sessionCount": 1, "upstreamTokenCount": 1 }
+      },
+      "concurrent": {
+        "completions": 2,
+        "expect": { "bothStatus": 200, "sessionCount": 1, "upstreamTokenCount": 1 }
+      }
+    },
+    "sessionRevoked": {
+      "userId": "usr-a",
+      "expect": {
+        "status": 401,
+        "code": "session_revoked",
+        "purge": ["art", "catalog", "queue", "playback"],
+        "keep": ["downloads-namespaced"]
+      }
+    }
+  }
+}

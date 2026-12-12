@@ -1,0 +1,46 @@
+# Keep the build context to the sources the Dockerfile actually uses.
+.git
+.github
+.gitignore
+.dockerignore
+AGENTS.md
+Makefile
+README.md
+docs
+fixtures
+reports
+research_notes
+
+# Local runtime state and secrets.
+.env
+.env.*
+!.env.example
+data
+backend/data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.key
+
+# Generated builds and test output.
+backend/music
+backend/coverage.out
+backend/**/*_test.go
+backend/internal/web/dist
+frontend/node_modules
+frontend/.svelte-kit
+frontend/build
+frontend/dist
+frontend/tests
+frontend/playwright.config.ts
+frontend/playwright.credit.config.ts
+frontend/playwright.formats.config.ts
+frontend/playwright.preview.config.ts
+frontend/playwright.wide.config.ts
+frontend/test-results
+frontend/playwright-report
+frontend/README.md
+coverage
+playwright-report
+test-results
+**/.DS_Store

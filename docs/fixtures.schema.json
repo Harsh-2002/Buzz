@@ -1,0 +1,691 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://music.example/schemas/fixtures.schema.json",
+  "title": "Music shared fixture seed",
+  "description": "Canonical synthetic seed shared by the frontend fixture app and the backend fake Jellyfin. App IDs are stable fixture aliases; fake upstream IDs are separate and mapped explicitly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "generatedAt",
+    "normalization",
+    "library",
+    "users",
+    "artists",
+    "genres",
+    "albums",
+    "tracks",
+    "fakeUpstream",
+    "scenarios"
+  ],
+  "properties": {
+    "version": { "const": "1" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "normalization": { "$ref": "#/$defs/normalization" },
+    "library": { "$ref": "#/$defs/library" },
+    "users": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/user" }
+    },
+    "artists": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": { "$ref": "#/$defs/artist" }
+    },
+    "genres": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/genre" }
+    },
+    "albums": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": { "$ref": "#/$defs/album" }
+    },
+    "tracks": {
+      "type": "array",
+      "minItems": 24,
+      "maxItems": 24,
+      "items": { "$ref": "#/$defs/track" }
+    },
+    "fakeUpstream": { "$ref": "#/$defs/fakeUpstream" },
+    "scenarios": { "$ref": "#/$defs/scenarios" }
+  },
+  "$defs": {
+    "appId": {
+      "type": "string",
+      "pattern": "^(art|gen|alb|trk|usr|lib)-[a-z0-9-]+$"
+    },
+    "hiddenFor": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/appId" },
+      "uniqueItems": true
+    },
+    "normalization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unicodeForm",
+        "caseFold",
+        "whitespace",
+        "punctuation",
+        "diacritics",
+        "emptyNames",
+        "albumArtist",
+        "trackArtist",
+        "multiValue",
+        "artistId",
+        "genreId",
+        "sort",
+        "displayCollision"
+      ],
+      "properties": {
+        "unicodeForm": { "const": "NFKC" },
+        "caseFold": { "const": "Unicode lowercase (Go strings.ToLower after NFKC)" },
+        "whitespace": { "const": "trim; collapse Unicode White_Space runs to U+0020" },
+        "punctuation": { "const": "preserve" },
+        "diacritics": { "const": "preserve" },
+        "emptyNames": { "const": "drop the association; never invent a name" },
+        "albumArtist": {
+          "const": "first non-empty AlbumArtists[].Name; fallback first non-empty ArtistItems[].Name"
+        },
+        "trackArtist": {
+          "const": "first non-empty ArtistItems[].Name; fallback the album artist"
+        },
+        "multiValue": {
+          "const": "never split on comma, slash, ampersand, or 'feat.'; use Jellyfin arrays"
+        },
+        "artistId": {
+          "const": "art- + first 12 lowercase hex chars of SHA-256('artist' || 0x00 || libraryId || 0x00 || artistKey)"
+        },
+        "genreId": {
+          "const": "gen- + first 12 lowercase hex chars of SHA-256('genre' || 0x00 || libraryId || 0x00 || genreKey)"
+        },
+        "sort": { "const": "normalizedName, then appId" },
+        "displayCollision": {
+          "const": "lexicographically smallest UTF-8 display name, then source item ID"
+        }
+      }
+    },
+    "library": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "historyEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "trackId", "event", "positionMs", "at"],
+      "properties": {
+        "eventId": { "type": "string", "pattern": "^evt-[a-z0-9-]+$" },
+        "trackId": { "$ref": "#/$defs/appId" },
+        "event": { "enum": ["start", "complete", "skip"] },
+        "positionMs": { "type": "integer", "minimum": 0 },
+        "at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "favorites", "history"],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 },
+        "favorites": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "uniqueItems": true,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "history": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/historyEvent" }
+        }
+      }
+    },
+    "artist": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "normalizedName", "genres", "artAlbumId"],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 },
+        "normalizedName": { "type": "string", "minLength": 1 },
+        "genres": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "artAlbumId": { "$ref": "#/$defs/appId" }
+      }
+    },
+    "genre": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "normalizedName", "sourceNames"],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "name": { "type": "string", "minLength": 1 },
+        "normalizedName": { "type": "string", "minLength": 1 },
+        "sourceNames": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "album": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "artistId",
+        "year",
+        "genres",
+        "discCount",
+        "artTag",
+        "addedAt",
+        "hiddenFor"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "title": { "type": "string", "minLength": 1 },
+        "artistId": { "$ref": "#/$defs/appId" },
+        "year": { "type": "integer", "minimum": 1900, "maximum": 2100 },
+        "genres": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "discCount": { "type": "integer", "minimum": 1 },
+        "artTag": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "hiddenFor": { "$ref": "#/$defs/hiddenFor" }
+      }
+    },
+    "playback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container", "codec", "bitrateKbps", "sampleRateHz", "channels", "supported"],
+      "properties": {
+        "container": { "type": "string", "minLength": 1 },
+        "codec": { "type": "string", "minLength": 1 },
+        "bitrateKbps": { "type": "integer", "minimum": 1 },
+        "sampleRateHz": { "type": "integer", "minimum": 8000 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "supported": { "type": "boolean" }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "albumId",
+        "artistId",
+        "title",
+        "disc",
+        "no",
+        "durationMs",
+        "genres",
+        "playback",
+        "hiddenFor"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/appId" },
+        "albumId": { "$ref": "#/$defs/appId" },
+        "artistId": {
+          "oneOf": [{ "$ref": "#/$defs/appId" }, { "type": "null" }]
+        },
+        "title": { "type": "string", "minLength": 1 },
+        "disc": { "type": "integer", "minimum": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "durationMs": { "type": "integer", "minimum": 1000 },
+        "genres": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "playback": { "$ref": "#/$defs/playback" },
+        "hiddenFor": { "$ref": "#/$defs/hiddenFor" }
+      }
+    },
+    "fakeUpstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["library", "users", "artists", "genres", "albums", "tracks", "hidden"],
+      "properties": {
+        "library": { "type": "string", "minLength": 1 },
+        "users": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "artists": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["personId", "artistItemId"],
+            "properties": {
+              "personId": { "type": "string", "minLength": 1 },
+              "artistItemId": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "genres": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1
+          }
+        },
+        "albums": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["itemId", "albumArtistId"],
+            "properties": {
+              "itemId": { "type": "string", "minLength": 1 },
+              "albumArtistId": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "tracks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["itemId", "mediaSourceId"],
+            "properties": {
+              "itemId": { "type": "string", "minLength": 1 },
+              "mediaSourceId": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "hidden": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["albums", "tracks"],
+            "properties": {
+              "albums": { "type": "array", "items": { "$ref": "#/$defs/appId" } },
+              "tracks": { "type": "array", "items": { "$ref": "#/$defs/appId" } }
+            }
+          }
+        }
+      }
+    },
+    "fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "href"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "href": { "type": "string", "minLength": 1 }
+      }
+    },
+    "shelf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "itemIds", "reason", "dismissible"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": {
+          "enum": [
+            "recently_added",
+            "recently_played",
+            "liked",
+            "because_artist",
+            "more_like",
+            "rediscover",
+            "top_artists",
+            "new_for_you",
+            "genres"
+          ]
+        },
+        "itemIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "minItems": 4,
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "reason": {
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+        },
+        "dismissible": { "type": "boolean" }
+      }
+    },
+    "homeScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userId", "continue", "shelves", "fallback"],
+      "properties": {
+        "userId": { "$ref": "#/$defs/appId" },
+        "continue": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["trackId", "positionMs", "durationMs"],
+              "properties": {
+                "trackId": { "$ref": "#/$defs/appId" },
+                "positionMs": { "type": "integer", "minimum": 0 },
+                "durationMs": { "type": "integer", "minimum": 1000 }
+              }
+            }
+          ]
+        },
+        "shelves": {
+          "type": "array",
+          "maxItems": 7,
+          "items": { "$ref": "#/$defs/shelf" }
+        },
+        "fallback": { "$ref": "#/$defs/fallback" }
+      }
+    },
+    "recommendationExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemIds", "reason"],
+      "properties": {
+        "itemIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/appId" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "similarScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userId", "request", "expect"],
+      "properties": {
+        "userId": { "$ref": "#/$defs/appId" },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trackId", "exclude"],
+          "properties": {
+            "trackId": { "$ref": "#/$defs/appId" },
+            "exclude": { "type": "array", "items": { "$ref": "#/$defs/appId" } }
+          }
+        },
+        "expect": { "$ref": "#/$defs/recommendationExpectation" }
+      }
+    },
+    "nextScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userId", "request", "expect"],
+      "properties": {
+        "userId": { "$ref": "#/$defs/appId" },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["seedTrackId", "exclude"],
+          "properties": {
+            "seedTrackId": { "$ref": "#/$defs/appId" },
+            "exclude": { "type": "array", "items": { "$ref": "#/$defs/appId" } }
+          }
+        },
+        "expect": { "$ref": "#/$defs/recommendationExpectation" }
+      }
+    },
+    "playbackScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["direct", "unsupported", "sequence", "reconnect", "foreign", "replaced"],
+      "properties": {
+        "direct": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "trackId", "expect"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "trackId": { "$ref": "#/$defs/appId" },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["playMethod", "mediaSourceId", "rangeSupported"],
+              "properties": {
+                "playMethod": { "const": "DirectPlay" },
+                "mediaSourceId": { "type": "string", "minLength": 1 },
+                "rangeSupported": { "const": true }
+              }
+            }
+          }
+        },
+        "unsupported": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "trackId", "expect"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "trackId": { "$ref": "#/$defs/appId" },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "code"],
+              "properties": {
+                "status": { "const": 415 },
+                "code": { "const": "unsupported_media" }
+              }
+            }
+          }
+        },
+        "sequence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "playSessionId", "events"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "playSessionId": { "type": "string", "minLength": 1 },
+            "events": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sequence", "positionMs", "expectStatus"],
+                "properties": {
+                  "sequence": { "type": "integer", "minimum": 1 },
+                  "positionMs": { "type": "integer", "minimum": 0 },
+                  "expectStatus": { "enum": [204, 409] },
+                  "expectCode": { "type": "string" },
+                  "note": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "reconnect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "playSessionId", "expect"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "playSessionId": { "type": "string", "minLength": 1 },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["upstreamStarts", "sameStreamUrl", "status"],
+              "properties": {
+                "upstreamStarts": { "const": 1 },
+                "sameStreamUrl": { "const": true },
+                "status": { "const": 206 }
+              }
+            }
+          }
+        },
+        "foreign": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "playSessionId", "expect"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "playSessionId": { "type": "string", "minLength": 1 },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "code"],
+              "properties": {
+                "status": { "const": 403 },
+                "code": { "const": "forbidden" }
+              }
+            }
+          }
+        },
+        "replaced": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["userId", "oldPlaySessionId", "expect"],
+          "properties": {
+            "userId": { "$ref": "#/$defs/appId" },
+            "oldPlaySessionId": { "type": "string", "minLength": 1 },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["streamStatus", "code", "stopStatus"],
+              "properties": {
+                "streamStatus": { "const": 409 },
+                "code": { "const": "playback_replaced" },
+                "stopStatus": { "const": 204 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "quickConnectScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "flowId",
+        "code",
+        "userId",
+        "expiresAt",
+        "lostResponse",
+        "concurrent"
+      ],
+      "properties": {
+        "flowId": { "type": "string", "minLength": 1 },
+        "code": { "type": "string", "pattern": "^[0-9]{6}$" },
+        "userId": { "$ref": "#/$defs/appId" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "lostResponse": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["afterCompleteTransportError", "expect"],
+          "properties": {
+            "afterCompleteTransportError": { "type": "string", "minLength": 1 },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sessionCount", "upstreamTokenCount"],
+              "properties": {
+                "sessionCount": { "const": 1 },
+                "upstreamTokenCount": { "const": 1 }
+              }
+            }
+          }
+        },
+        "concurrent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["completions", "expect"],
+          "properties": {
+            "completions": { "type": "integer", "minimum": 2 },
+            "expect": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bothStatus", "sessionCount", "upstreamTokenCount"],
+              "properties": {
+                "bothStatus": { "const": 200 },
+                "sessionCount": { "const": 1 },
+                "upstreamTokenCount": { "const": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sessionRevokedScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userId", "expect"],
+      "properties": {
+        "userId": { "$ref": "#/$defs/appId" },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "code", "purge", "keep"],
+          "properties": {
+            "status": { "const": 401 },
+            "code": { "const": "session_revoked" },
+            "purge": {
+              "type": "array",
+              "items": { "enum": ["art", "catalog", "queue", "playback"] },
+              "minItems": 4,
+              "uniqueItems": true
+            },
+            "keep": {
+              "type": "array",
+              "items": { "const": "downloads-namespaced" },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "scenarios": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["home", "similar", "next", "playback", "quickConnect", "sessionRevoked"],
+      "properties": {
+        "home": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["positive", "cold"],
+          "properties": {
+            "positive": { "$ref": "#/$defs/homeScenario" },
+            "cold": { "$ref": "#/$defs/homeScenario" }
+          }
+        },
+        "similar": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/similarScenario" }
+        },
+        "next": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/nextScenario" }
+        },
+        "playback": { "$ref": "#/$defs/playbackScenario" },
+        "quickConnect": { "$ref": "#/$defs/quickConnectScenario" },
+        "sessionRevoked": { "$ref": "#/$defs/sessionRevokedScenario" }
+      }
+    }
+  }
+}

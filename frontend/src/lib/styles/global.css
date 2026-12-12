@@ -1,0 +1,1060 @@
+/*
+ * Design tokens — one simple scale for the whole app.
+ *
+ * Spacing is the 4/8/12/16/24/32/48 scale (--space-1..7). Prefer the larger
+ * value when in doubt: the shell and pages are meant to breathe, and not
+ * everything has to fit above the fold. Page gutters, section gaps, header
+ * gaps, row and card padding, menus and control clusters all come from these
+ * tokens; do not add one-off 5/6/10/14/18/22 px values.
+ *
+ * Layout breakpoints are exactly 600 px (phone <-> rail/tablet) and 1024 px
+ * (rail/tablet <-> sidebar/desktop), plus gutter-only steps at 430, 1280 and
+ * 1440 px. Use matched `width < 600px` / `min-width: 600px` pairs so an edge
+ * never matches both sides. 360 px is the narrow-phone reference for page
+ * content, not a shell breakpoint. Short-height landscape rules are allowed
+ * for page content; they must not move the shell chrome.
+ */
+:root {
+	color-scheme: dark;
+	font-family: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', sans-serif;
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+
+	/* Pre-JS defaults are the Mono night tokens (the default palette in both
+	   modes); Classic, Ocean and Lilac are opt-in and arrive via the theme
+	   store's inline styles, so first paint never flashes green. */
+	--bg: #141414;
+	--ink: #f5f5f5;
+	--muted: #b8b8b8;
+	--faint: #a1a1a1;
+	/* Borders and danger are derived from the live palette ink, so no palette
+	   inherits another's tinted rules. */
+	--line: color-mix(in oklab, var(--ink) 14%, transparent);
+	--line-strong: color-mix(in oklab, var(--ink) 25%, transparent);
+	--surface: #232323;
+	--surface-hover: #323232;
+	--surface-raised: #2b2b2b;
+	/* A quiet hover/pressed wash for rows and ghost buttons: ink at 6%, so it
+	   follows every palette and never reads as a filled block. */
+	--wash: color-mix(in oklab, var(--ink) 6%, transparent);
+	--accent: #ededed;
+	--accent-hover: #ffffff;
+	--accent-ink: #202020;
+	--danger: color-mix(in oklab, #f1b6ad 88%, var(--ink));
+
+	/* Spacing scale */
+	--space-1: 0.25rem;
+	--space-2: 0.5rem;
+	--space-3: 0.75rem;
+	--space-4: 1rem;
+	--space-5: 1.5rem;
+	--space-6: 2rem;
+	--space-7: 3rem;
+
+	/* Layout rhythm */
+	--page-gutter: var(--space-4);
+	--section-gap: var(--space-5);
+	--page-header-gap: var(--space-4);
+	--row: 64px;
+	--row-compact: 56px;
+	--row-pad-y: var(--space-2);
+	--row-pad-x: var(--space-3);
+	--row-gap: var(--space-2);
+	--card-pad: var(--space-4);
+	--menu-pad: var(--space-4);
+	--menu-item-pad-y: var(--space-3);
+	--menu-item-pad-x: var(--space-4);
+	--control-gap: var(--space-2);
+	--control: 44px;
+
+	/* Radii */
+	--radius-sm: 8px;
+	--radius-md: 12px;
+	--radius: var(--radius-md);
+	--radius-lg: 16px;
+	--radius-pill: 999px;
+
+	/* Type scale */
+	--text-h1: 1.75rem;
+	--text-h2: 1.25rem;
+	--text-body: 1rem;
+	--text-meta: 0.8125rem;
+	--text-caption: 0.75rem;
+
+	/* Icons */
+	--icon-md: 18px;
+	--icon-lg: 20px;
+
+	/* Stacking order; native dialogs stay in the browser top layer. */
+	--layer-nav: 20;
+	--layer-player: 30;
+	--layer-party-chip: 35;
+	--layer-alert: 40;
+	--layer-popover: 50;
+	--layer-toast: 60;
+	--layer-skip: 100;
+
+	/* Elevation. Day palettes replace the black halo with a soft ink tint. */
+	--shadow-1: 0 4px 12px rgb(0 0 0 / 0.28);
+	--shadow-2: 0 18px 44px rgb(0 0 0 / 0.38);
+	--shadow-art: var(--shadow-2);
+	--shadow-toast: 0 6px 18px rgb(0 0 0 / 0.3);
+	--shadow-art-text: 0 1px 2px rgb(0 0 0 / 0.4);
+
+	/* Fixed chrome is measured in px, never rem: 200% text must not turn the
+	   navigation and player into a third of the viewport. */
+	--tabs: 60px;
+	--mini-player: 64px;
+	--player-height: 64px;
+	/* Desktop: the top edge of the sidebar header and of full-height pages
+	   (Now Playing), so both baselines match and nothing sits against the
+	   window's top edge. The safe-area inset is added where it is used. */
+	--chrome-top: var(--space-5);
+	--rail: 72px;
+	--sidebar: 232px;
+	/* The content frame inside <main>'s gutters. It only caps (and then
+	   centres) windows wider than ~2200 px; below that the page uses the full
+	   width between the sidebar and the window edge. */
+	--frame: 1920px;
+
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+	--motion-feedback: 150ms;
+	--motion-route: 180ms;
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-right: env(safe-area-inset-right, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-left: env(safe-area-inset-left, 0px);
+	--transport-alert-reserve: 0px;
+}
+
+@media (min-width: 430px) {
+	:root {
+		--page-gutter: 1.25rem;
+	}
+}
+
+@media (min-width: 600px) {
+	:root {
+		/* The player reaches the bottom edge here, so its box owns the inset. */
+		--player-height: calc(64px + var(--safe-bottom));
+		--page-gutter: var(--space-5);
+		--section-gap: var(--space-6);
+		--page-header-gap: var(--space-5);
+		--text-h1: 2.25rem;
+	}
+}
+
+@media (min-width: 1024px) {
+	:root {
+		/* 16 px seek strip + 80 px row: a 48 px cover keeps 16 px above and
+		   below, and the safe-area inset sits under that. */
+		--player-height: calc(96px + var(--safe-bottom));
+		--card-pad: var(--space-5);
+		--text-h1: 2.5rem;
+	}
+}
+
+@media (min-width: 1280px) {
+	:root {
+		--page-gutter: var(--space-6);
+	}
+}
+
+@media (min-width: 1440px) {
+	:root {
+		--section-gap: var(--space-7);
+	}
+}
+
+/* Wide displays: the gutter grows once, not at every width, so the content
+   edge sits a modest and equal distance from the sidebar and the window. */
+@media (min-width: 1920px) {
+	:root {
+		--page-gutter: var(--space-7);
+	}
+}
+
+html[data-theme='light'] {
+	color-scheme: light;
+	/* Mono day: the default palette's light tokens (see :root). */
+	--bg: #f4f4f4;
+	--ink: #191919;
+	--muted: #525252;
+	--faint: #5c5c5c;
+	--surface: #e8e8e8;
+	--surface-hover: #dedede;
+	--surface-raised: #ffffff;
+	--accent: #2d2d2d;
+	--accent-hover: #161616;
+	--accent-ink: #ffffff;
+	--danger: color-mix(in oklab, #9b3d35 90%, var(--ink));
+	--shadow-1: 0 4px 12px color-mix(in oklab, var(--ink) 10%, transparent);
+	--shadow-2: 0 18px 44px color-mix(in oklab, var(--ink) 14%, transparent);
+	--shadow-art: 0 18px 44px color-mix(in oklab, var(--ink) 12%, transparent);
+	--shadow-toast: 0 6px 18px color-mix(in oklab, var(--ink) 10%, transparent);
+	--shadow-art-text: 0 1px 2px color-mix(in oklab, var(--ink) 28%, transparent);
+}
+
+/* The phone mini player only exists while something is loaded. The class is
+   set by PlayerBar; main padding, toasts and the party chip all read the same
+   --mini-player token, so nothing overlaps when the bar is absent. */
+@media (width < 600px) {
+	html.player-idle {
+		--mini-player: 0px;
+	}
+}
+
+/* Short landscape phones (e.g. 568x320): the tabs and mini player together
+   stay near 30% of the height instead of 37%. Controls keep 44 px targets. */
+@media (width < 600px) and (height < 500px) {
+	:root {
+		--tabs: 48px;
+		--mini-player: 52px;
+	}
+}
+
+/* Typing on a phone: the mini player gets out of the way of the keyboard
+   without changing any padding, so nothing jumps when the field blurs. */
+@media (width < 600px) {
+	html:has(
+			input:is(:not([type]), [type='text'], [type='search'], [type='email'], [type='url'], [type='password']):focus,
+			textarea:focus
+		)
+		.player {
+		visibility: hidden;
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+* {
+	scrollbar-width: none;
+}
+
+html {
+	min-height: 100%;
+	background: var(--now-playing-edge, var(--bg));
+	-webkit-tap-highlight-color: transparent;
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: calc(var(--safe-top) + var(--space-2));
+	scroll-padding-bottom: calc(
+		var(--mini-player) + var(--tabs) + var(--safe-bottom) +
+			var(--transport-alert-reserve, 0px) + var(--party-chip-reserve, 0px) + var(--space-3)
+	);
+}
+
+@media (min-width: 600px) {
+	html {
+		scroll-padding-top: calc(var(--safe-top) + var(--space-2));
+		scroll-padding-bottom: calc(
+			var(--player-height) + var(--transport-alert-reserve, 0px) +
+				var(--party-chip-reserve, 0px) + var(--space-3)
+		);
+	}
+}
+
+@media (width < 600px) {
+	html.now-playing {
+		scroll-padding-bottom: calc(
+			var(--safe-bottom) + var(--transport-alert-reserve, 0px) +
+				var(--party-chip-reserve, 0px) + var(--space-3)
+		);
+	}
+}
+
+body {
+	margin: 0;
+	min-height: 100%;
+	background: var(--now-playing-edge, var(--bg));
+	color: var(--ink);
+	overscroll-behavior-y: none;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+	font: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+	color: inherit;
+}
+
+button {
+	border: 0;
+	background: none;
+	padding: 0;
+}
+
+button:not(:disabled) {
+	cursor: pointer;
+}
+
+button:disabled {
+	cursor: not-allowed;
+}
+
+/* A tap leaves :hover matching on touch. Hover styling is limited to real
+   pointers; touch gets the momentary :active state below instead. */
+a,
+button,
+label,
+select,
+summary,
+[role='button'] {
+	-webkit-tap-highlight-color: transparent;
+	touch-action: manipulation;
+}
+
+input,
+textarea {
+	-webkit-tap-highlight-color: transparent;
+}
+
+a {
+	color: inherit;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+}
+
+h1,
+h2,
+h3,
+p {
+	margin: 0;
+}
+
+h1,
+h2,
+h3 {
+	font-weight: 720;
+	letter-spacing: -0.03em;
+	text-wrap: balance;
+}
+
+ul,
+ol {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+img,
+svg {
+	display: block;
+	max-width: 100%;
+}
+
+::selection {
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+}
+
+h1[tabindex='-1']:focus {
+	outline: none;
+}
+
+/* The caret shows focus in a text field, and a select keeps its normal 1 px
+   border: no ring, glow or accent border for pointer or keyboard users.
+   Buttons, links, switches and tabs keep the ring above. Forced-colors modes
+   keep the system focus indicator. */
+@media (forced-colors: none) {
+	input:is(:not([type]), [type='text'], [type='search'], [type='email'], [type='url'], [type='password'], [type='number'], [type='tel']):is(:focus, :focus-visible),
+	textarea:is(:focus, :focus-visible),
+	select:is(:focus, :focus-visible) {
+		outline: none;
+		box-shadow: none;
+	}
+}
+
+/* A native select dressed as an app pill. The select keeps the platform
+   picker, keyboard model and option semantics; the wrapper paints the
+   chevron with palette tokens and keeps it clear of the pill edge. */
+.select-pill {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	min-width: var(--control);
+	min-height: var(--control);
+	max-width: 100%;
+}
+
+.select-pill::after {
+	content: '';
+	position: absolute;
+	top: 50%;
+	inset-inline-end: var(--space-4);
+	width: 16px;
+	height: 16px;
+	transform: translateY(-50%);
+	background-color: var(--ink);
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6.25 8 10.75l4.5-4.5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6.25 8 10.75l4.5-4.5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+	pointer-events: none;
+}
+
+.select-pill > select {
+	width: 100%;
+	max-width: 100%;
+	height: var(--control);
+	padding-block: 0;
+	padding-inline: var(--space-3) calc(var(--space-4) + 16px + var(--space-2));
+	border: 1px solid var(--line);
+	border-radius: var(--radius-pill);
+	background: var(--surface);
+	color: var(--ink);
+	font-size: 0.875rem;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
+	appearance: none;
+	-webkit-appearance: none;
+}
+
+@media (pointer: coarse) {
+	.select-pill > select {
+		font-size: 1rem;
+	}
+}
+
+.select-pill > select:disabled {
+	color: var(--faint);
+	cursor: not-allowed;
+}
+
+.select-pill:has(> select:disabled)::after {
+	background-color: var(--faint);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.select-pill > select:hover:not(:disabled) {
+		border-color: var(--line-strong);
+		background: var(--surface-hover);
+	}
+}
+
+@media (forced-colors: active) {
+	.select-pill > select {
+		padding-inline-end: var(--space-6);
+		appearance: auto;
+		-webkit-appearance: auto;
+	}
+
+	.select-pill::after {
+		display: none;
+	}
+}
+
+::-webkit-scrollbar {
+	display: none;
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+.skip-link {
+	position: fixed;
+	/* Fully off-screen until focused, independent of the safe-area inset. */
+	top: 0;
+	left: max(var(--space-2), var(--safe-left));
+	z-index: var(--layer-skip);
+	display: inline-flex;
+	align-items: center;
+	max-width: calc(100vw - var(--space-4));
+	min-height: var(--control);
+	padding: 0 var(--space-4);
+	border-radius: var(--radius-sm);
+	background: var(--accent);
+	color: var(--accent-ink);
+	font-weight: 700;
+	text-decoration: none;
+	transform: translateY(-100%);
+}
+
+.skip-link:focus-visible {
+	top: max(var(--space-2), var(--safe-top));
+	transform: none;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	max-width: 100%;
+	min-height: var(--control);
+	padding: var(--space-2) var(--space-4);
+	border-radius: var(--radius-pill);
+	font-size: 0.92rem;
+	font-weight: 660;
+	line-height: 1.15;
+	text-align: center;
+	text-decoration: none;
+	white-space: normal;
+}
+
+.button--primary {
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.button--primary:hover:not(:disabled) {
+		background: var(--accent-hover);
+	}
+}
+
+.button--primary:active:not(:disabled) {
+	background: var(--accent-hover);
+}
+
+.button--secondary {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.button--secondary:hover:not(:disabled) {
+		background: var(--surface-hover);
+		border-color: var(--line-strong);
+	}
+}
+
+.button--secondary:active:not(:disabled) {
+	background: var(--surface-hover);
+	border-color: var(--line-strong);
+}
+
+.button--quiet {
+	color: var(--muted);
+}
+
+/* A quiet text button that starts a row: its label lines up with the text
+   above it, and the invisible padding hangs into the margin. */
+.button--flush {
+	margin-inline-start: calc(var(--space-4) * -1);
+}
+
+.button--danger {
+	background: var(--danger);
+	color: var(--bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.button--danger:hover:not(:disabled) {
+		background: color-mix(in oklab, var(--danger) 86%, var(--ink));
+	}
+}
+
+.button--danger:active:not(:disabled) {
+	background: color-mix(in oklab, var(--danger) 86%, var(--ink));
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.button--quiet:hover:not(:disabled) {
+		color: var(--ink);
+		background: var(--surface);
+	}
+}
+
+.button--quiet:active:not(:disabled) {
+	color: var(--ink);
+	background: var(--surface);
+}
+
+.button:disabled {
+	opacity: 0.55;
+}
+
+.button--primary:disabled {
+	background: var(--surface);
+	color: var(--faint);
+}
+
+.icon-button {
+	display: inline-grid;
+	place-items: center;
+	min-width: var(--control);
+	min-height: var(--control);
+	border-radius: 50%;
+	color: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.icon-button:hover:not(:disabled) {
+		background: var(--surface);
+		color: var(--ink);
+	}
+}
+
+.icon-button:active:not(:disabled) {
+	background: var(--surface);
+	color: var(--ink);
+}
+
+.icon-button:disabled {
+	color: var(--faint);
+	opacity: 0.6;
+}
+
+.field {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.field > span {
+	font-size: 0.82rem;
+	font-weight: 600;
+	color: var(--muted);
+}
+
+.field input,
+.field select {
+	width: 100%;
+	min-height: var(--control);
+	padding: var(--space-3);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.field input:hover,
+	.field select:hover {
+		border-color: var(--line-strong);
+	}
+}
+
+.field input::placeholder {
+	color: var(--faint);
+}
+
+.notice {
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	color: var(--muted);
+	font-size: 0.9rem;
+}
+
+.skeleton {
+	background: var(--surface);
+	border-radius: var(--radius-sm);
+}
+
+/* ---- Shared layout utilities -------------------------------------------
+   Pages inside <main> already sit inside the page gutter. `.page` only adds
+   the content frame; use `.page--gutter` for a host that owns its own edges.
+   `.page-header` is one block: eyebrow, title, meta, optional actions. Pages
+   should use these instead of re-inventing local header scales. */
+.page {
+	width: 100%;
+	max-width: var(--frame);
+	margin-inline: auto;
+}
+
+.page--gutter {
+	padding-inline: max(var(--page-gutter), var(--safe-left))
+		max(var(--page-gutter), var(--safe-right));
+}
+
+.page-header {
+	display: grid;
+	gap: var(--space-2);
+	margin-bottom: var(--page-header-gap);
+}
+
+.page-header__eyebrow {
+	color: var(--muted);
+	font-size: var(--text-caption);
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	line-height: 1.2;
+	text-transform: uppercase;
+}
+
+.page-header__title {
+	font-size: var(--text-h1);
+	font-weight: 720;
+	letter-spacing: -0.03em;
+	line-height: 1.05;
+	overflow-wrap: anywhere;
+	text-wrap: balance;
+}
+
+.page-header__meta {
+	color: var(--muted);
+	font-size: var(--text-meta);
+	line-height: 1.4;
+}
+
+.page-header__actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.section {
+	display: grid;
+	gap: var(--space-4);
+}
+
+.section + .section {
+	margin-top: var(--section-gap);
+}
+
+.empty-state {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	justify-items: start;
+	gap: var(--space-3);
+	padding: var(--space-5);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	color: var(--muted);
+}
+
+/* Menus and popovers: portal the node to <body> with `use:portal`
+   (#lib/actions/portal.ts) so the nav/player stacking contexts cannot trap it. */
+.popover-layer {
+	position: fixed;
+	z-index: var(--layer-popover);
+}
+
+/* Menu surface (additive; used by the playlist, track, queue and player menus).
+   `.popover-surface` is the bordered shell and stays hidden until
+   `placePopover()` (#lib/actions/popover.ts) has fitted it to the viewport;
+   `.menu-scroll` is the inner scroller with 16 px padding and 4 px item gaps,
+   and `.menu-item` rows are 44 px tall with 12/16 px padding. */
+.popover-surface {
+	display: grid;
+	/* The one row shrinks to the capped height, so `.menu-scroll` scrolls inside. */
+	grid-template-rows: minmax(0, 1fr);
+	min-width: 0;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-md);
+	background: var(--surface-raised);
+	box-shadow: var(--shadow-2);
+	overflow: hidden;
+	visibility: hidden;
+}
+
+.menu-scroll {
+	display: grid;
+	align-content: start;
+	/* Without this a scrolling grid squeezes its rows to their minimum, and
+	   large text overlaps instead of growing the row. */
+	grid-auto-rows: max-content;
+	gap: var(--space-1);
+	min-height: 0;
+	padding: var(--menu-pad);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scroll-padding-block: var(--menu-pad);
+}
+
+.menu-item {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	width: 100%;
+	min-height: var(--control);
+	padding: var(--menu-item-pad-y) var(--menu-item-pad-x);
+	border-radius: var(--radius-sm);
+	color: var(--ink);
+	font-size: var(--text-body);
+	font-weight: 560;
+	line-height: 1.25;
+	text-align: start;
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+
+.menu-item :is(svg) {
+	flex: none;
+}
+
+.menu-item:is(:disabled, [aria-disabled='true']) {
+	color: var(--faint);
+}
+
+.menu-item--danger {
+	color: var(--danger);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.menu-item:not(:disabled, [aria-disabled='true']):hover {
+		background: var(--surface-hover);
+	}
+}
+
+.menu-item:not(:disabled, [aria-disabled='true']):active {
+	background: var(--surface-hover);
+}
+
+.menu-sep {
+	height: 1px;
+	margin: var(--space-1) var(--space-3);
+	border: 0;
+	background: var(--line);
+}
+
+/* Scrollbars are hidden app-wide, so content that continues past a scroll
+   container's edge fades out there (set by `scrollFade`). */
+.scroll-fade[data-fade~='end'] {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-5)), transparent);
+}
+
+.scroll-fade[data-fade~='start'] {
+	mask-image: linear-gradient(to top, #000 calc(100% - var(--space-5)), transparent);
+}
+
+.scroll-fade[data-fade='start end'] {
+	mask-image: linear-gradient(
+		to bottom,
+		transparent,
+		#000 var(--space-5),
+		#000 calc(100% - var(--space-5)),
+		transparent
+	);
+}
+
+.back-link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--control);
+	margin-inline-start: calc(var(--space-2) * -1);
+	padding: 0 var(--space-2);
+	border-radius: var(--radius-sm);
+	color: var(--muted);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.back-link:hover {
+		background: var(--surface);
+		color: var(--ink);
+	}
+}
+
+.back-link:active {
+	background: var(--surface);
+	color: var(--ink);
+}
+
+.chip,
+.pill {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	max-width: 100%;
+	min-height: 32px;
+	padding: 0 var(--space-3);
+	border: 1px solid transparent;
+	border-radius: var(--radius-pill);
+	background: var(--surface);
+	color: var(--muted);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	line-height: 1.2;
+	text-decoration: none;
+}
+
+/* Interactive chips keep a 32 px visual with a 44 px vertical hit area. The
+   offset is measured from the padding box, inside the 1 px border, so each side
+   needs 7 px to reach 6 px past the visible edge. */
+.chip::after {
+	content: '';
+	position: absolute;
+	inset: -7px 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chip:hover {
+		background: var(--surface-hover);
+		color: var(--ink);
+	}
+}
+
+.chip:active {
+	background: var(--surface-hover);
+	color: var(--ink);
+}
+
+.chip[aria-current='true'],
+.chip[aria-pressed='true'] {
+	background: color-mix(in oklab, var(--accent) 10%, transparent);
+	color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	html.theme-switching *,
+	html.theme-switching *::before,
+	html.theme-switching *::after {
+		transition-property: background-color, border-color, color, fill, stroke;
+		transition-duration: 200ms;
+		transition-timing-function: var(--ease-soft);
+	}
+
+	button,
+	.button,
+	.icon-button,
+	summary {
+		transition:
+			background-color var(--motion-feedback) var(--ease-soft),
+			color var(--motion-feedback) var(--ease-soft),
+			border-color var(--motion-feedback) var(--ease-soft),
+			scale 120ms var(--ease-out);
+	}
+
+	button:not(:disabled, [aria-disabled='true']):active,
+	.button:not(:disabled, [aria-disabled='true']):active,
+	.icon-button:not(:disabled):active,
+	summary:active {
+		scale: 0.97;
+		/* Press in quickly; the base rule eases back out on release. */
+		transition: scale 90ms var(--ease-out);
+	}
+
+	.skeleton {
+		animation: skeleton-breathe 1.8s var(--ease-soft) infinite;
+	}
+}
+
+@keyframes skeleton-breathe {
+	0%,
+	100% {
+		opacity: 0.55;
+	}
+	50% {
+		opacity: 0.9;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}
+
+@media (width < 600px) {
+	/* Now Playing owns the whole phone screen. The bars are gone, so the
+	   tokens that dock toasts, alerts, the party chip and the offline status
+	   above them collapse with them. */
+	html.now-playing {
+		--tabs: 0px;
+		--mini-player: 0px;
+	}
+
+	html.now-playing .player,
+	html.now-playing .app-nav {
+		display: none;
+	}
+
+	html.now-playing main {
+		padding-bottom: calc(
+			var(--safe-bottom) + var(--space-5) + var(--transport-alert-reserve, 0px) +
+				var(--party-chip-reserve, 0px)
+		);
+	}
+}
+
+/* ---- Opening and closing Now Playing -----------------------------------
+   One soft move: the page fades and settles 12 px, and on a phone (where the
+   bars leave the screen) the mini-player cover is the same element as the big
+   cover, so it grows into place and shrinks back. Only runs when the layout
+   asked for it (html[data-vt]); reduced motion never starts it. */
+@media (prefers-reduced-motion: no-preference) {
+	::view-transition-old(root) {
+		animation: vt-out 110ms var(--ease-soft) both;
+	}
+
+	::view-transition-new(root) {
+		animation: vt-in 240ms var(--ease-out) 50ms both;
+	}
+
+	html[data-vt='close'] ::view-transition-new(root) {
+		animation-name: vt-fade;
+	}
+
+	@media (width < 600px) {
+		html[data-vt] .player .meta .art,
+		html[data-vt] .now .art-stage .art {
+			view-transition-name: np-art;
+		}
+	}
+
+	::view-transition-group(np-art) {
+		animation-duration: 340ms;
+		animation-timing-function: var(--ease-out);
+		overflow: clip;
+		border-radius: var(--radius-md);
+	}
+
+	::view-transition-old(np-art),
+	::view-transition-new(np-art) {
+		height: 100%;
+		object-fit: cover;
+		mix-blend-mode: normal;
+	}
+
+	@keyframes vt-out {
+		to {
+			opacity: 0;
+		}
+	}
+
+	@keyframes vt-in {
+		from {
+			opacity: 0;
+			transform: translateY(12px);
+		}
+	}
+
+	@keyframes vt-fade {
+		from {
+			opacity: 0;
+		}
+	}
+}

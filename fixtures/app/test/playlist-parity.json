@@ -1,0 +1,524 @@
+{
+	"description": "Shared app-surface scenarios run against both the Go API (fake Jellyfin) and fixtures/app. Steps run in order; a step may capture response strings (for example a runtime playlist ID) and later paths, bodies, and expected values substitute them as {name}.",
+	"steps": [
+		{
+			"name": "empty playlist list",
+			"method": "GET",
+			"path": "/api/v1/playlists",
+			"status": 200,
+			"expect": {
+				"total": 0
+			}
+		},
+		{
+			"name": "created sort with art",
+			"method": "GET",
+			"path": "/api/v1/playlists?sort=created&art=1",
+			"status": 200,
+			"expect": {
+				"total": 0,
+				"items": []
+			}
+		},
+		{
+			"name": "unknown sort",
+			"method": "GET",
+			"path": "/api/v1/playlists?sort=size",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "unknown art switch",
+			"method": "GET",
+			"path": "/api/v1/playlists?art=2",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "unknown order",
+			"method": "GET",
+			"path": "/api/v1/playlists?order=sideways",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "malformed playlist id",
+			"method": "GET",
+			"path": "/api/v1/playlists/pl-zzz",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_id"
+			}
+		},
+		{
+			"name": "unknown playlist id",
+			"method": "GET",
+			"path": "/api/v1/playlists/pl-000000000000",
+			"status": 404,
+			"expect": {
+				"error.code": "not_found"
+			}
+		},
+		{
+			"name": "blank playlist name",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "   "
+			},
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "control character in playlist name",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "bad\u0001name"
+			},
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "unknown track on create",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "Parity",
+				"trackIds": [
+					"trk-999"
+				]
+			},
+			"status": 404,
+			"expect": {
+				"error.code": "not_found"
+			}
+		},
+		{
+			"name": "malformed track on create",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "Parity",
+				"trackIds": [
+					"trk-!!!"
+				]
+			},
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_id"
+			}
+		},
+		{
+			"name": "create reorder playlist",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "Parity reorder",
+				"trackIds": [
+					"trk-101",
+					"trk-102",
+					"trk-103"
+				]
+			},
+			"status": 201,
+			"expect": {
+				"name": "Parity reorder",
+				"trackCount": 3,
+				"owner": "editable",
+				"canEdit": true,
+				"canDelete": true,
+				"isPublic": false
+			},
+			"capture": {
+				"reorder": "id"
+			}
+		},
+		{
+			"name": "read reorder playlist",
+			"method": "GET",
+			"path": "/api/v1/playlists/{reorder}?limit=100",
+			"status": 200,
+			"expect": {
+				"total": 3,
+				"tracks.0.id": "trk-101",
+				"tracks.1.id": "trk-102",
+				"tracks.2.id": "trk-103"
+			},
+			"capture": {
+				"first": "tracks.0.entryId",
+				"second": "tracks.1.entryId",
+				"third": "tracks.2.entryId"
+			}
+		},
+		{
+			"name": "move second entry to the front",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{reorder}/tracks/{second}/position",
+			"body": {
+				"index": 0
+			},
+			"status": 204
+		},
+		{
+			"name": "read after moving up one",
+			"method": "GET",
+			"path": "/api/v1/playlists/{reorder}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.id": "trk-102",
+				"tracks.1.id": "trk-101",
+				"tracks.2.id": "trk-103",
+				"tracks.0.entryId": "{second}",
+				"tracks.1.entryId": "{first}",
+				"tracks.2.entryId": "{third}"
+			},
+			"capture": {
+				"first": "tracks.0.entryId",
+				"second": "tracks.1.entryId",
+				"third": "tracks.2.entryId"
+			}
+		},
+		{
+			"name": "move last entry to the front",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{reorder}/tracks/{third}/position",
+			"body": {
+				"index": 0
+			},
+			"status": 204
+		},
+		{
+			"name": "read after moving to the front",
+			"method": "GET",
+			"path": "/api/v1/playlists/{reorder}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.id": "trk-103",
+				"tracks.1.id": "trk-102",
+				"tracks.2.id": "trk-101"
+			},
+			"capture": {
+				"first": "tracks.0.entryId",
+				"second": "tracks.1.entryId",
+				"third": "tracks.2.entryId"
+			}
+		},
+		{
+			"name": "move first entry to the last",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{reorder}/tracks/{first}/position",
+			"body": {
+				"index": 2
+			},
+			"status": 204
+		},
+		{
+			"name": "read after moving to the last",
+			"method": "GET",
+			"path": "/api/v1/playlists/{reorder}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.id": "trk-102",
+				"tracks.1.id": "trk-101",
+				"tracks.2.id": "trk-103"
+			},
+			"capture": {
+				"first": "tracks.0.entryId",
+				"second": "tracks.1.entryId",
+				"third": "tracks.2.entryId"
+			}
+		},
+		{
+			"name": "move an entry to its own index",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{reorder}/tracks/{first}/position",
+			"body": {
+				"index": 0
+			},
+			"status": 204
+		},
+		{
+			"name": "read after the no-op move",
+			"method": "GET",
+			"path": "/api/v1/playlists/{reorder}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.id": "trk-102",
+				"tracks.1.id": "trk-101",
+				"tracks.2.id": "trk-103"
+			},
+			"capture": {
+				"revision": "revision"
+			}
+		},
+		{
+			"name": "move an entry out of range",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{reorder}/tracks/{first}/position",
+			"body": {
+				"index": 3
+			},
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "delete the reorder playlist",
+			"method": "DELETE",
+			"path": "/api/v1/playlists/{reorder}?revision={revision}",
+			"status": 204
+		},
+		{
+			"name": "create duplicate playlist",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "Parity duplicates",
+				"trackIds": [
+					"trk-101",
+					"trk-101",
+					"trk-102"
+				]
+			},
+			"status": 201,
+			"expect": {
+				"trackCount": 3
+			},
+			"capture": {
+				"duplicates": "id"
+			}
+		},
+		{
+			"name": "read duplicate playlist",
+			"method": "GET",
+			"path": "/api/v1/playlists/{duplicates}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.id": "trk-101",
+				"tracks.1.id": "trk-101",
+				"tracks.2.id": "trk-102"
+			},
+			"capture": {
+				"first": "tracks.0.entryId",
+				"second": "tracks.1.entryId",
+				"third": "tracks.2.entryId"
+			}
+		},
+		{
+			"name": "move the second duplicate to the front",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{duplicates}/tracks/{second}/position",
+			"body": {
+				"index": 0
+			},
+			"status": 204
+		},
+		{
+			"name": "read after moving a duplicate",
+			"method": "GET",
+			"path": "/api/v1/playlists/{duplicates}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.entryId": "{second}",
+				"tracks.1.entryId": "{first}",
+				"tracks.2.entryId": "{third}",
+				"tracks.0.id": "trk-101",
+				"tracks.1.id": "trk-101",
+				"tracks.2.id": "trk-102"
+			}
+		},
+		{
+			"name": "move the last duplicate to the middle",
+			"method": "PUT",
+			"path": "/api/v1/playlists/{duplicates}/tracks/{third}/position",
+			"body": {
+				"index": 1
+			},
+			"status": 204
+		},
+		{
+			"name": "read after moving the last duplicate",
+			"method": "GET",
+			"path": "/api/v1/playlists/{duplicates}?limit=100",
+			"status": 200,
+			"expect": {
+				"tracks.0.entryId": "{second}",
+				"tracks.1.entryId": "{third}",
+				"tracks.2.entryId": "{first}"
+			},
+			"capture": {
+				"revision": "revision"
+			}
+		},
+		{
+			"name": "delete the duplicate playlist",
+			"method": "DELETE",
+			"path": "/api/v1/playlists/{duplicates}?revision={revision}",
+			"status": 204
+		},
+		{
+			"name": "malformed recommendation seed",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-!!!",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_id"
+			}
+		},
+		{
+			"name": "unknown recommendation seed",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=alb-1",
+			"status": 404,
+			"expect": {
+				"error.code": "not_found"
+			}
+		},
+		{
+			"name": "too many recommendation exclusions",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&exclude=trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101,trk-101",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "invalid recommendation limit",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&limit=nope",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "unknown include value",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&include=bogus",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "empty include value",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&include=",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "next does not accept include",
+			"method": "GET",
+			"path": "/api/v1/recommendations/next?seedTrackId=trk-101&include=tracks",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "related tracks keep the default shape",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&limit=2",
+			"status": 200,
+			"expect": {
+				"items.0.id": "trk-106",
+				"items.1.id": "trk-110"
+			},
+			"absent": [
+				"items.0.track"
+			]
+		},
+		{
+			"name": "related tracks include full tracks",
+			"method": "GET",
+			"path": "/api/v1/recommendations/similar?trackId=trk-101&limit=2&include=tracks",
+			"status": 200,
+			"expect": {
+				"items.0.id": "trk-106",
+				"items.0.track.id": "trk-106",
+				"items.0.track.title": "Salt Glass",
+				"items.1.id": "trk-110",
+				"items.1.track.id": "trk-110"
+			}
+		},
+		{
+			"name": "create suggestions playlist",
+			"method": "POST",
+			"path": "/api/v1/playlists",
+			"body": {
+				"name": "Parity suggestions",
+				"trackIds": [
+					"trk-101",
+					"trk-102"
+				]
+			},
+			"status": 201,
+			"expect": {
+				"name": "Parity suggestions",
+				"trackCount": 2
+			},
+			"capture": {
+				"suggest": "id"
+			}
+		},
+		{
+			"name": "suggestions are explained track items",
+			"method": "GET",
+			"path": "/api/v1/playlists/{suggest}/suggestions?limit=3",
+			"status": 200,
+			"expect": {
+				"items.0.type": "track",
+				"items.0.reason": "Fits “Parity suggestions”."
+			}
+		},
+		{
+			"name": "suggestions reject limit zero",
+			"method": "GET",
+			"path": "/api/v1/playlists/{suggest}/suggestions?limit=0",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_request"
+			}
+		},
+		{
+			"name": "suggestions reject a malformed playlist id",
+			"method": "GET",
+			"path": "/api/v1/playlists/pl-zzz/suggestions",
+			"status": 400,
+			"expect": {
+				"error.code": "invalid_id"
+			}
+		},
+		{
+			"name": "suggestions for an unknown playlist",
+			"method": "GET",
+			"path": "/api/v1/playlists/pl-000000000000/suggestions",
+			"status": 404,
+			"expect": {
+				"error.code": "not_found"
+			}
+		},
+		{
+			"name": "delete the suggestions playlist",
+			"method": "DELETE",
+			"path": "/api/v1/playlists/{suggest}",
+			"status": 204
+		}
+	]
+}

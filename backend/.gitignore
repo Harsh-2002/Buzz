@@ -1,0 +1,6 @@
+/data/
+/music
+/coverage.out
+*.key
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
