@@ -200,58 +200,61 @@
 			</section>
 
 			<div class="schedule">
-				<section aria-labelledby="radio-next">
-					<h2 id="radio-next">Next</h2>
-					{#if next}
-						<div class="entry">
-							<div class="thumb"><RadioArtwork track={next} /></div>
-							<div class="entry-copy" dir="auto">
-								<p>{next.title}</p>
-								<span>{next.artist}</span>
+				<div class="upcoming">
+					<section aria-labelledby="radio-next">
+						<h2 id="radio-next">Next</h2>
+						{#if next}
+							<div class="entry">
+								<div class="thumb"><RadioArtwork track={next} /></div>
+								<div class="entry-copy" dir="auto">
+									<p>{next.title}</p>
+									<span>{next.artist}</span>
+								</div>
 							</div>
-						</div>
-					{:else}
-						<p class="muted">No track confirmed yet.</p>
-					{/if}
-				</section>
-
-				<section aria-labelledby="radio-queue">
-					<div class="section-heading">
-						<h2 id="radio-queue">Queue</h2>
-						{#if round}<span>{votingClosed ? 'Picking next…' : `${remaining} ${remaining === 1 ? 'vote' : 'votes'} left`}</span>{/if}
-					</div>
-					{#if queue.length}
-						<ol class="queue" id="radio-queue-tracks">
-							{#each visibleQueue as entry (entry.id)}
-								<li class="entry">
-									<div class="thumb"><RadioArtwork track={entry.track} /></div>
-									<div class="entry-copy" dir="auto">
-										<p>{entry.track.title}</p>
-										<span>{entry.track.artist}</span>
-									</div>
-									<button type="button" class="button button--secondary vote" aria-pressed={entry.votedByMe}
-										aria-label={`Vote for ${entry.track.title}, ${entry.voteCount} ${entry.voteCount === 1 ? 'vote' : 'votes'}`}
-										disabled={entry.locked || votingClosed || (!remaining && !entry.votedByMe)}
-										onclick={() => radio.toggleVote(entry.id)}>
-										Vote <span aria-hidden="true">{entry.voteCount}</span>
-									</button>
-								</li>
-							{/each}
-						</ol>
-						{#if queue.length > 3}
-							<button type="button" class="button button--quiet button--flush" aria-expanded={expanded}
-								aria-controls="radio-queue-tracks" onclick={() => (expanded = !expanded)}>
-								{expanded ? 'Show fewer' : `Show all ${queue.length}`}
-								<Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} />
-							</button>
+						{:else}
+							<p class="muted">No track confirmed yet.</p>
 						{/if}
-					{:else}
-						<p class="muted">No songs to vote on.</p>
-					{/if}
-				</section>
-				{#if recent.length}
-					<section aria-labelledby="radio-recent">
-						<h2 id="radio-recent">Recently played</h2>
+					</section>
+
+					<section aria-labelledby="radio-queue">
+						<div class="section-heading">
+							<h2 id="radio-queue">Queue</h2>
+							{#if round}<span>{votingClosed ? 'Picking next…' : `${remaining} ${remaining === 1 ? 'vote' : 'votes'} left`}</span>{/if}
+						</div>
+						{#if queue.length}
+							<ol class="queue" id="radio-queue-tracks">
+								{#each visibleQueue as entry (entry.id)}
+									<li class="entry">
+										<div class="thumb"><RadioArtwork track={entry.track} /></div>
+										<div class="entry-copy" dir="auto">
+											<p>{entry.track.title}</p>
+											<span>{entry.track.artist}</span>
+										</div>
+										<button type="button" class="button button--secondary vote" aria-pressed={entry.votedByMe}
+											aria-label={`Vote for ${entry.track.title}, ${entry.voteCount} ${entry.voteCount === 1 ? 'vote' : 'votes'}`}
+											disabled={entry.locked || votingClosed || (!remaining && !entry.votedByMe)}
+											onclick={() => radio.toggleVote(entry.id)}>
+											Vote <span aria-hidden="true">{entry.voteCount}</span>
+										</button>
+									</li>
+								{/each}
+							</ol>
+							{#if queue.length > 3}
+								<button type="button" class="button button--quiet button--flush" aria-expanded={expanded}
+									aria-controls="radio-queue-tracks" onclick={() => (expanded = !expanded)}>
+									{expanded ? 'Show fewer' : `Show all ${queue.length}`}
+									<Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} />
+								</button>
+							{/if}
+						{:else}
+							<p class="muted">No songs to vote on.</p>
+						{/if}
+						<p class="detail" role="status">{radio.notice}</p>
+					</section>
+				</div>
+				<section aria-labelledby="radio-recent" class:history-empty={!recent.length}>
+					<h2 id="radio-recent">Recently played</h2>
+					{#if recent.length}
 						<ol class="queue">
 							{#each recent as item (item.id)}
 								<li class="entry">
@@ -263,9 +266,10 @@
 								</li>
 							{/each}
 						</ol>
-					</section>
-				{/if}
-				<p class="detail" role="status">{radio.notice}</p>
+					{:else}
+						<p class="muted">No tracks played yet.</p>
+					{/if}
+				</section>
 			</div>
 		</div>
 	{/if}
@@ -376,10 +380,15 @@
 	.detail { margin: var(--space-2) 0 0; }
 	.detail:empty { margin: 0; }
 	.schedule { min-width: 0; }
-	.schedule > section + section { margin-block-start: var(--space-5); padding-block-start: var(--space-5); border-block-start: 1px solid var(--line); }
+	.upcoming > section + section, .schedule > section {
+		margin-block-start: var(--space-5);
+		padding-block-start: var(--space-5);
+		border-block-start: 1px solid var(--line);
+	}
+	.history-empty { display: none; }
 	.schedule h2, .empty h2 { font-size: var(--text-h2); }
 	.schedule .muted { margin-block-start: var(--space-2); }
-	.schedule > section > .entry { margin-block-start: var(--space-2); }
+	.upcoming > section > .entry { margin-block-start: var(--space-2); }
 	.queue { padding: 0; margin: var(--space-2) 0 0; list-style: none; }
 	.entry {
 		display: flex;
@@ -441,20 +450,28 @@
 
 	@container (min-width: 62rem) {
 		.radio:not(.standalone) .station {
-			grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-			align-items: start;
 			max-inline-size: none;
 		}
 
 		.radio:not(.standalone) .stage {
-			grid-template-columns: minmax(0, 1fr);
-			gap: var(--space-4);
-			padding-block-end: 0;
-			border-block-end: 0;
+			grid-template-columns: minmax(0, min(20%, 12rem, 32svh)) minmax(0, 1fr);
+			padding-block-end: var(--space-5);
 		}
 
-		.radio:not(.standalone) .cover {
-			width: min(100%, 20rem, 40svh);
+		.radio:not(.standalone) .player-copy { max-inline-size: none; }
+
+		.radio:not(.standalone) .schedule {
+			display: grid;
+			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+			align-items: start;
+			column-gap: var(--section-gap);
+		}
+
+		.radio:not(.standalone) .schedule > section {
+			display: block;
+			margin-block-start: 0;
+			padding-block-start: 0;
+			border-block-start: 0;
 		}
 	}
 </style>
