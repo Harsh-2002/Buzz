@@ -7,7 +7,8 @@ type CapturableAudio = HTMLAudioElement & {
 };
 
 const SAMPLE_COUNT = 2048;
-const MAX_BARS = 64;
+const DEFAULT_BAR_LIMIT = 64;
+const MAX_BARS = 112;
 const ATTACK_MS = 110;
 const RELEASE_MS = 270;
 
@@ -31,6 +32,7 @@ export class RadioVisualizer {
 	private levels = new Float32Array(MAX_BARS);
 	private targets = new Float32Array(MAX_BARS);
 	private barCount = 1;
+	private barLimit = DEFAULT_BAR_LIMIT;
 	private barWidth = 0.55;
 	private lastFrame = 0;
 	private playing = false;
@@ -183,11 +185,15 @@ export class RadioVisualizer {
 		const scale = Math.min(devicePixelRatio, 2);
 		const width = Math.round(canvas.clientWidth * scale);
 		const height = Math.round(canvas.clientHeight * scale);
-		this.barWidth = Number.parseFloat(getComputedStyle(canvas).getPropertyValue('--waveform-bar-width')) || 0.55;
-		if (canvas.width === width && canvas.height === height) return;
+		const style = getComputedStyle(canvas);
+		const barWidth = Number.parseFloat(style.getPropertyValue('--waveform-bar-width')) || 0.55;
+		const barLimit = Math.min(MAX_BARS, Number.parseInt(style.getPropertyValue('--waveform-bar-limit'), 10) || DEFAULT_BAR_LIMIT);
+		if (canvas.width === width && canvas.height === height && this.barLimit === barLimit && this.barWidth === barWidth) return;
 		canvas.width = width;
 		canvas.height = height;
-		this.barCount = Math.max(1, Math.min(MAX_BARS, Math.floor(canvas.clientWidth / 6)));
+		this.barLimit = barLimit;
+		this.barWidth = barWidth;
+		this.barCount = Math.max(1, Math.min(barLimit, Math.floor(canvas.clientWidth / 6)));
 		this.draw();
 	};
 
@@ -222,7 +228,7 @@ export class RadioVisualizer {
 	};
 
 	private updateLevels(hasSignal: boolean, elapsed: number): void {
-		const count = MAX_BARS;
+		const count = this.barLimit;
 		for (let bar = 0; bar < count; bar += 1) {
 			let energy = 0;
 			const start = Math.floor((bar * SAMPLE_COUNT) / count);
@@ -259,7 +265,7 @@ export class RadioVisualizer {
 		ctx.clearRect(0, 0, width, height);
 		ctx.fillStyle = this.signalColor;
 		for (let bar = 0; bar < count; bar += 1) {
-			const level = this.levels[Math.floor(((bar + 0.5) * MAX_BARS) / count)];
+			const level = this.levels[Math.floor(((bar + 0.5) * this.barLimit) / count)];
 			const extent = step * 0.35 + level * (height - step * 0.35);
 			ctx.globalAlpha = 0.32 + Math.min(1, level * 5) * 0.6;
 			ctx.fillRect(bar * step, (height - extent) / 2, step * this.barWidth, extent);

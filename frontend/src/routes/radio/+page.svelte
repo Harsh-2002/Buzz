@@ -476,7 +476,8 @@
 		.radio:not(.standalone) .track-heading h2 { font-size: var(--text-h2); }
 		.radio:not(.standalone) .timeline { margin: 0; }
 		.radio:not(.standalone) canvas {
-			--waveform-bar-width: 0.28;
+			--waveform-bar-limit: 112;
+			--waveform-bar-width: 0.43;
 			height: var(--space-5);
 			margin-block-end: var(--space-2);
 		}
