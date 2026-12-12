@@ -13,7 +13,7 @@
 	import { playlistDialogs } from '#lib/state/playlists.svelte.ts';
 	import { playLiked } from '#lib/state/quick-play.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { sidebar } from '#lib/state/sidebar.svelte.ts';
+	import { compactSidebarQuery, sidebar } from '#lib/state/sidebar.svelte.ts';
 	import { stationAvailability } from '#lib/state/station-availability.svelte.ts';
 
 	const mobilePaths: Partial<Record<IconName, string>> = {
@@ -36,10 +36,18 @@
 	);
 	$effect(() => {
 		const query = window.matchMedia('(min-width: 1024px)');
-		const update = () => (desktop = query.matches);
+		const compact = window.matchMedia(compactSidebarQuery);
+		const update = () => {
+			desktop = query.matches;
+			sidebar.compactViewport = compact.matches;
+		};
 		update();
 		query.addEventListener('change', update);
-		return () => query.removeEventListener('change', update);
+		compact.addEventListener('change', update);
+		return () => {
+			query.removeEventListener('change', update);
+			compact.removeEventListener('change', update);
+		};
 	});
 
 	let collapsed = $derived(sidebar.collapsed);
@@ -123,9 +131,10 @@
 
 	<div class="nav-list" id="sidebar-body">
 		{#each items as item (item.href)}
-			{#if item.href === '/radio' ? desktop && stationAvailability.enabled : item.href !== '/settings' || !desktop}
+			{#if item.href === '/radio' ? stationAvailability.enabled : item.href !== '/settings' || !desktop}
 			<a
 				class="nav-link"
+				class:radio-link={item.href === '/radio'}
 				href={item.href}
 				aria-current={active(item.href) ? 'page' : undefined}
 				aria-label={item.label}
@@ -216,6 +225,11 @@
 </nav>
 
 <style>
+	@media (width < 600px) {
+		.nav-link.radio-link {
+			display: none;
+		}
+	}
 	.app-nav {
 		position: fixed;
 		z-index: var(--layer-nav);

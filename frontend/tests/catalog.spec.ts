@@ -304,12 +304,12 @@ test('library tabs and headers keep one stable geometry', async ({ page }) => {
 	await downloads.focus();
 	await expect(downloads).toBeFocused();
 	await page.waitForTimeout(100);
-	const railBox = await rail.boundingBox();
+	const mainNavBox = await page.locator('.library-nav').boundingBox();
 	const targetBox = await downloads.boundingBox();
-	expect(railBox).not.toBeNull();
+	expect(mainNavBox).not.toBeNull();
 	expect(targetBox).not.toBeNull();
-	expect(targetBox!.x).toBeGreaterThanOrEqual(railBox!.x - 1);
-	expect(targetBox!.x + targetBox!.width).toBeLessThanOrEqual(railBox!.x + railBox!.width + 1);
+	expect(targetBox!.x).toBeGreaterThanOrEqual(mainNavBox!.x - 1);
+	expect(targetBox!.x + targetBox!.width).toBeLessThanOrEqual(mainNavBox!.x + mainNavBox!.width + 1);
 
 	await page.setViewportSize({ width: 320, height: 700 });
 	for (const path of ['/library/albums', '/library/artists']) {
@@ -329,7 +329,7 @@ test('library tabs and headers keep one stable geometry', async ({ page }) => {
 	expect(await active.evaluate((link) => getComputedStyle(link, '::before').content)).toBe('none');
 	await expect(active).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 	const activeBox = await active.boundingBox();
-	const navBox = await rail.boundingBox();
+	const navBox = await page.locator('.library-nav').boundingBox();
 	expect(activeBox).not.toBeNull();
 	expect(navBox).not.toBeNull();
 	expect(activeBox!.x).toBeGreaterThanOrEqual(navBox!.x - 1);
@@ -703,6 +703,7 @@ test('search shows each track once and keeps artwork and the count truthful', as
 	await expect(page.locator('.track-row .dot')).toBeHidden();
 	// Narrower (but still desktop): the album joins the credits line after the dot.
 	await page.setViewportSize({ width: 1024, height: 860 });
+	await page.getByRole('button', { name: 'Expand sidebar' }).click();
 	await expect(page.locator('.track-row .album')).toBeVisible();
 	await expect(page.locator('.track-row .dot')).toBeVisible();
 	await page.setViewportSize({ width: 390, height: 844 });

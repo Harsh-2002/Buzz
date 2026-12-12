@@ -305,24 +305,16 @@
 					eager
 					crossfade
 				/>
-				{#if hasDispTrack}
-					<button
-						class="art-play"
-						class:is-playing={dispPlaying && !(ctrl ? false : player.buffering)}
-						type="button"
-						aria-label={dispPlaying ? 'Pause' : 'Play'}
-						aria-busy={ctrl ? false : player.buffering}
-						disabled={player.leased}
-						onclick={togglePlay}
-					>
-						<Icon name={dispPlaying ? 'pause' : 'play'} size={20} filled />
-					</button>
-				{/if}
 			</div>
 
 			{#if hasDispTrack}
 				<div class="stage-meta">
-					<h1 class="stage-title" title={title}>{title}</h1>
+					<div class="stage-heading">
+						<h1 class="stage-title" title={title}>{title}</h1>
+						{#if dispTrack}
+							<HeartButton item={dispTrack} />
+						{/if}
+					</div>
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling when details overflow) -->
 					<div
 						class="stage-details-frame"
@@ -344,11 +336,6 @@
 							{/if}
 						</p>
 						<p class="device-line" aria-live="off">{deviceLine}</p>
-					</div>
-					<div class="stage-actions">
-						{#if dispTrack}
-							<HeartButton item={dispTrack} />
-						{/if}
 					</div>
 				</div>
 			{/if}
@@ -618,10 +605,6 @@
 		box-shadow: var(--shadow-art);
 	}
 
-	.art-play {
-		display: none;
-	}
-
 	.stage-meta {
 		display: none;
 	}
@@ -642,22 +625,19 @@
 	}
 
 	.meta {
+		--np-title-size: var(--text-h1);
 		display: grid;
+		align-content: center;
 		gap: var(--space-2);
 		min-width: 0;
+		min-block-size: calc(2.4 * var(--np-title-size) + var(--control) + var(--space-2));
 	}
 
-	/* Long titles wrap to two lines and end in an ellipsis; nothing depends on
-	   a delayed marquee. Two lines are reserved and the title sits at the bottom
-	   of that box, next to the credits, so a track change never moves the
-	   seek bar or transport. */
+	/* The title and credits share a reserved block so the transport stays put. */
 	.title-frame {
-		display: grid;
-		align-content: end;
 		width: 100%;
 		min-width: 0;
-		min-height: 2.4em;
-		font-size: var(--text-h1);
+		font-size: var(--np-title-size);
 		line-height: 1.2;
 	}
 
@@ -705,6 +685,7 @@
 	.details {
 		display: flex;
 		width: max-content;
+		min-block-size: var(--control);
 		align-items: center;
 		gap: var(--space-2);
 		color: var(--muted);
@@ -946,8 +927,8 @@
 			gap: var(--space-3);
 		}
 
-		.title-frame {
-			font-size: var(--text-h2);
+		.meta {
+			--np-title-size: var(--text-h2);
 		}
 	}
 
@@ -990,8 +971,8 @@
 			padding-inline: 0;
 		}
 
-		.title-frame {
-			font-size: var(--text-h2);
+		.meta {
+			--np-title-size: var(--text-h2);
 		}
 	}
 
@@ -1106,56 +1087,6 @@
 			margin: 0;
 		}
 
-		.art-play {
-			position: absolute;
-			right: var(--space-4);
-			bottom: var(--space-4);
-			display: grid;
-			place-items: center;
-			width: 56px;
-			height: 56px;
-			border-radius: 50%;
-			background: var(--accent);
-			color: var(--accent-ink);
-			box-shadow: var(--shadow-1);
-			scale: none;
-			opacity: 1;
-		}
-
-		.art-play.is-playing {
-			opacity: 0;
-		}
-
-		.art-play:focus-visible {
-			opacity: 1;
-			outline-offset: 3px;
-		}
-
-		@media (hover: hover) and (pointer: fine) {
-			.art:hover .art-play {
-				opacity: 1;
-			}
-
-			.art-play:hover {
-				background: var(--accent-hover);
-			}
-		}
-
-		.art-play:active:not(:disabled) {
-			background: var(--accent-hover);
-			scale: 0.97;
-		}
-
-		.art-play:disabled {
-			opacity: 0.45;
-		}
-
-		@media (prefers-reduced-motion: no-preference) {
-			.art-play {
-				transition: opacity 150ms var(--ease-soft), scale 120ms var(--ease-soft);
-			}
-		}
-
 		/* One title line, ellipsised (the full title is the tooltip and the
 		   panel's current block), so a long title never changes the height of
 		   the block under the cover, which the stage centres. */
@@ -1178,6 +1109,14 @@
 			-webkit-box-orient: vertical;
 			-webkit-line-clamp: 1;
 			overflow-wrap: break-word;
+		}
+
+		.stage-heading {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			width: 100%;
+			gap: var(--control-gap);
 		}
 
 		.stage-details-frame {
@@ -1220,12 +1159,6 @@
 				color: var(--ink);
 				text-decoration: underline;
 			}
-		}
-
-		.stage-actions {
-			display: flex;
-			align-items: center;
-			margin-left: calc(var(--space-3) * -1);
 		}
 
 		.panel {

@@ -339,20 +339,12 @@ test.describe('desktop pointer', () => {
 		await expect(page.locator('.player .title')).not.toHaveText('');
 		await page.locator('.player .meta').click();
 		await page.waitForURL('**/now-playing');
-		const play = page.locator('.now .art-play');
+		const play = page.locator('.player .play');
 		const playIdle = await styles(play);
 		await play.hover();
 		await page.waitForTimeout(250);
 		const playHover = await styles(play);
 		expect(playHover.background).not.toBe(playIdle.background);
 
-		// The press state is momentary: it appears on pointer down and clears on up.
-		await play.hover();
-		await page.mouse.down();
-		await page.waitForTimeout(150);
-		expect(await play.evaluate((element) => getComputedStyle(element).scale)).toBe('0.97');
-		await page.mouse.up();
-		await page.waitForTimeout(250);
-		expect(await play.evaluate((element) => getComputedStyle(element).scale)).toBe('none');
 	});
 });

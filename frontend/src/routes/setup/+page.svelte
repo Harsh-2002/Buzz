@@ -312,13 +312,12 @@
 					</span>
 				</div>
 
-				<div class="alert-slot" bind:this={alertEl} aria-live="polite">
-					{#if error}<p class="error" role="alert">{error}</p>{/if}
-				</div>
-
 				<button class="button button--primary submit" type="submit" disabled={busy || !ready}>
 					{busy ? 'Signing in…' : 'Sign in'}
 				</button>
+				<div class="alert-slot" bind:this={alertEl} aria-live="polite">
+					{#if error}<p class="error" role="alert">{error}</p>{/if}
+				</div>
 			</form>
 
 			{#if showQuickSecondary}
@@ -564,11 +563,7 @@
 		margin-top: var(--space-1);
 	}
 
-	/* Always reserved (exactly two lines at the error size, with no
-	   margin of its own beyond the pull below) so an error never moves the
-	   button. The negative margins pull the slot's share of the form gap
-	   down to --space-2 on each side, so the reserved lines are the only
-	   empty space between the Password field and the button. */
+	/* Keep the error below Sign in, with room for two lines before Quick Connect. */
 	.alert-slot {
 		min-height: calc(0.875rem * 1.45 * 2);
 		margin-top: calc(var(--space-2) - var(--space-4));

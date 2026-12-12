@@ -188,16 +188,9 @@ test('desktop geometry holds at 1440, 1280, 1024 and the 1024×600 squeeze', asy
 		await expect(page.locator('.np-context .context-title')).toHaveText(TITLE);
 		await expect(page.locator('.now').getByText('Playing from', { exact: true }).locator('visible=true')).toHaveCount(1);
 
-		const overlay = box(await page.locator('.art-play').boundingBox());
-		expect(Math.round(overlay.width)).toBe(56);
-		expect(
-			await page.locator('.art-play').evaluate((element) => {
-				const rect = element.getBoundingClientRect();
-				return element.contains(
-					document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-				);
-			})
-		).toBe(true);
+		await expect(page.locator('.now .art button')).toHaveCount(0);
+		await expect(page.locator('.player .play')).toBeVisible();
+		await expect(page.locator('.stage-heading .heart')).toBeVisible();
 
 		const hit = await page.locator('.now .art').evaluate((element) => {
 			const rect = element.getBoundingClientRect();
@@ -520,7 +513,7 @@ test('the Party room lease leaves a read-only panel with a clear note', async ({
 			'A party is playing. Your queue is paused.'
 		);
 		await expect(page.locator('.lease-note').getByRole('link', { name: 'Open party' })).toBeVisible();
-		await expect(page.locator('.art-play')).toBeDisabled();
+		await expect(page.locator('.player .play')).toBeDisabled();
 		await expect(page.getByRole('button', { name: 'Save queue as playlist' })).toBeEnabled();
 
 		await page.locator('.np-panel .row-more').first().click();
@@ -612,7 +605,7 @@ test.describe('touch input at 1024', () => {
 test.describe('reduced motion', () => {
 	test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
 
-	test('freezes the bars, tab transition and artwork overlay', async ({ page }) => {
+	test('freezes the bars and tab transition', async ({ page }) => {
 		await signIn(page);
 		await playAlbum(page);
 		await openNowPlaying(page);
@@ -624,11 +617,6 @@ test.describe('reduced motion', () => {
 			.first()
 			.evaluate((element) => getComputedStyle(element).transitionDuration);
 		expect(Number.parseFloat(tabTransition)).toBeLessThanOrEqual(0.01);
-		const overlayTransition = await page
-			.locator('.art-play')
-			.evaluate((element) => getComputedStyle(element).transitionDuration);
-		expect(Number.parseFloat(overlayTransition)).toBeLessThanOrEqual(0.01);
-		expect(await page.locator('.art-play').evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
 	});
 });
 

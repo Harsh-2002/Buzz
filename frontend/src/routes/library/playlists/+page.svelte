@@ -117,12 +117,7 @@
 			<h2>{title}</h2>
 			<p>{message}</p>
 		</div>
-		{#if kind === 'none' && writable}
-			<button class="button button--secondary" type="button" onclick={create}>
-				<Icon name="plus" size={18} />
-				New playlist
-			</button>
-		{:else if kind === 'page'}
+		{#if kind === 'page'}
 			<a class="button button--secondary" href={pageHref(1)}>First page</a>
 		{:else if kind === 'error'}
 			<button class="button button--secondary" type="button" onclick={() => void invalidateAll()}>
@@ -197,7 +192,7 @@
 		{@render empty(
 			'none',
 			'No playlists yet',
-			'Create one here, or save the queue from Now Playing.'
+			'Use the plus button to create one, or save the queue from Now Playing.'
 		)}
 	{/if}
 {:else if playlists.state === 'unauthorized'}

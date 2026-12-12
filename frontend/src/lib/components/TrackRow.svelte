@@ -351,6 +351,10 @@
 	   art (album track lists) keep their duration while the list is wide
 	   enough for it. */
 	@media (width < 600px) {
+		.track-row {
+			--row-pad-x: var(--space-2);
+		}
+
 		.track-row.no-art .duration {
 			display: block;
 		}
@@ -371,7 +375,7 @@
 			}
 		}
 
-		@container track-list (width < 22rem) {
+		@container track-list (width < 24rem) {
 			.track-row.has-art {
 				grid-template-columns: 32px minmax(0, 1fr) var(--control) var(--control);
 			}

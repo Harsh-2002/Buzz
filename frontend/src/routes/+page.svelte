@@ -202,8 +202,8 @@
 				</button>
 			</div>
 			<div class="hero-copy">
-				<h2 id="continue-title" class="eyebrow">Continue listening</h2>
 				<div class="hero-text">
+					<h2 id="continue-title" class="eyebrow">Continue listening</h2>
 					<p class="hero-line">{continueItem.title}</p>
 					<p class="hero-meta">{continueItem.subtitle}</p>
 				</div>
@@ -232,8 +232,8 @@
 				<Artwork id="home-hero" decorative={false} label="No track in progress" />
 			</div>
 			<div class="hero-copy">
-				<h2 id="continue-title" class="eyebrow">Continue listening</h2>
 				<div class="hero-text">
+					<h2 id="continue-title" class="eyebrow">Continue listening</h2>
 					<p class="hero-line">Nothing in progress.</p>
 					<p class="hero-meta">Pick something from your library.</p>
 				</div>
@@ -329,6 +329,7 @@
 	}
 
 	.eyebrow {
+		margin-block-end: var(--space-1);
 		color: var(--muted);
 		font-size: var(--text-caption);
 		font-weight: 700;
@@ -337,13 +338,14 @@
 		text-transform: uppercase;
 	}
 
-	/* Two title lines and one meta line are always reserved, so a one-line track
-	   leaves its slack under the text instead of moving the shelves below. */
+	/* Reserve two title lines without separating the credits from progress. */
 	.hero-text {
 		display: grid;
-		align-content: start;
+		align-content: end;
 		gap: var(--space-1);
-		min-height: calc(2 * 1.2 * var(--text-h2) + var(--space-1) + 1.4 * var(--text-meta));
+		min-height: calc(
+			1.2 * var(--text-caption) + 2.4 * var(--text-h2) + var(--space-3) + 1.4 * var(--text-meta)
+		);
 		min-width: 0;
 	}
 

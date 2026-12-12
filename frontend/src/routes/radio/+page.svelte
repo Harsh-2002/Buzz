@@ -433,6 +433,7 @@
 
 	@media (min-width: 1024px) {
 		.stage { grid-template-columns: minmax(0, min(34%, 15rem, 42svh)) minmax(0, 1fr); }
+		.radio:not(.standalone) .station { max-inline-size: calc(51rem + var(--space-6)); }
 		.standalone .cover { width: min(100%, 22rem); }
 		.standalone .schedule { width: min(100%, 48rem); margin-inline: auto; }
 	}

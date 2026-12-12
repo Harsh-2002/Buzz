@@ -160,7 +160,7 @@ test.describe('queue additions with nothing playing', () => {
 		await bar.locator('.meta').click();
 		await page.waitForURL('**/now-playing');
 		await expect(page.getByRole('heading', { level: 1, name: 'Paper Orbit' })).toBeVisible();
-		await expect(page.locator('.now .art-play')).toHaveAttribute('aria-label', 'Play');
+		await expect(bar.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 	});
 
 	test('Add to queue makes the first added song current, paused, and ready to play', async ({

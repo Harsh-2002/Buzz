@@ -1,5 +1,6 @@
 const COLLAPSED_KEY = 'music.sidebar.collapsed';
 const ANIMATION_MS = 200;
+export const compactSidebarQuery = '(1024px <= width < 1152px)';
 
 function safeStorage(): Storage | null {
 	try {
@@ -9,11 +10,12 @@ function safeStorage(): Storage | null {
 	}
 }
 
-function readCollapsed(): boolean {
+function readCollapsed(): boolean | null {
 	try {
-		return safeStorage()?.getItem(COLLAPSED_KEY) === '1';
+		const saved = safeStorage()?.getItem(COLLAPSED_KEY);
+		return saved === '1' ? true : saved === '0' ? false : null;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -23,8 +25,13 @@ function readCollapsed(): boolean {
  * travels with the queue or the theme.
  */
 class SidebarStore {
-	collapsed = $state(readCollapsed());
+	compactViewport = $state(typeof window !== 'undefined' && window.matchMedia(compactSidebarQuery).matches);
+	private preference = $state(readCollapsed());
 	private timer: ReturnType<typeof setTimeout> | null = null;
+
+	get collapsed(): boolean {
+		return this.preference ?? this.compactViewport;
+	}
 
 	toggle(): void {
 		this.set(!this.collapsed);
@@ -32,7 +39,7 @@ class SidebarStore {
 
 	set(collapsed: boolean): void {
 		if (this.collapsed === collapsed) return;
-		this.collapsed = collapsed;
+		this.preference = collapsed;
 		try {
 			safeStorage()?.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
 		} catch {

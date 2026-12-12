@@ -1236,21 +1236,12 @@
 							<p class="track-title">Nothing playing</p>
 							{#if partySession.canAdd}
 								<p class="track-meta">Add a song to get started.</p>
-								<button
-									class="button button--quiet empty-add"
-									type="button"
-									data-focus="add-empty"
-									onclick={openAdd}
-								>
-									Add songs
-								</button>
-							{:else}
-								<p class="track-meta">Nothing playing yet.</p>
 							{/if}
 						{/if}
 					</div>
 				</div>
 
+				{#if room.playback.entryId || partySession.leased || partySession.listening}
 				<div class="listen" data-speaker={publicRoom && host ? 'host' : undefined}>
 						<p class="listen-status" role="status">{audioStatus}</p>
 						<div class="listen-actions">
@@ -1288,6 +1279,7 @@
 							{/if}
 						</div>
 					</div>
+				{/if}
 
 				{#if room.playback.entryId}
 					<PartyTransport
@@ -2099,12 +2091,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--control-gap);
-	}
-
-	.empty-add {
-		justify-self: start;
-		margin-top: var(--space-2);
-		margin-inline-start: calc(var(--space-2) * -1);
 	}
 
 	.add-panel {

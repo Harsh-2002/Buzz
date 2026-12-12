@@ -229,6 +229,8 @@ test('a Music listener can return from private Radio using Continue listening', 
 				liked.x - play.right >= 7.5 && radio.x - liked.right >= 7.5;
 		}, width < 600 ? 48 : 44), { message: `Home actions share one row at ${width}px` }).toBe(true);
 	}
+	await page.setViewportSize({ width: 768, height: 1024 });
+	await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto('/album/alb-1');
 	await page.locator('.album-hero .button--primary', { hasText: 'Play' }).click();

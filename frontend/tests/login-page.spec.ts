@@ -60,15 +60,14 @@ test('a failed sign-in announces in the reserved slot without moving the button'
 	const after = await submit.boundingBox();
 	expect(after).not.toBeNull();
 	expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(0.5);
-	// The slot reserves exactly two 0.875rem lines (1.45 line-height), and
-	// that reserve is the only empty space above the button: the gap from
-	// the Password field to the button stays tight.
+	// The slot reserves two lines below Sign in so the field and button stay together.
 	const slotBox = await page.locator('.alert-slot').boundingBox();
 	expect(slotBox).not.toBeNull();
 	expect(Math.abs(slotBox!.height - 0.875 * 16 * 1.45 * 2)).toBeLessThanOrEqual(1);
 	const passwordBox = await page.getByLabel('Password').boundingBox();
 	expect(passwordBox).not.toBeNull();
-	expect(after!.y - (passwordBox!.y + passwordBox!.height)).toBeLessThanOrEqual(64);
+	expect(after!.y - (passwordBox!.y + passwordBox!.height)).toBeLessThanOrEqual(24);
+	expect(slotBox!.y).toBeGreaterThanOrEqual(after!.y + after!.height);
 	// Focus lands on the alert slot, never dropped to <body>.
 	await expect(page.locator('.alert-slot')).toBeFocused();
 });

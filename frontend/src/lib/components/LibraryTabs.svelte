@@ -96,11 +96,20 @@
 </script>
 
 <nav class="library-nav" aria-label="Library views">
-	<div class="rail" bind:this={rail} onfocusin={keepFocusVisible}>
-		{#each primary as item (item.href)}
-			<a href={item.href} aria-current={current(item.href) ? 'page' : undefined}>{item.label}</a>
-		{/each}
-		<span class="divider" aria-hidden="true"></span>
+	<div class="primary-tabs">
+		<div class="rail" bind:this={rail} onfocusin={keepFocusVisible}>
+			{#each primary as item (item.href)}
+				<a href={item.href} aria-current={current(item.href) ? 'page' : undefined}>{item.label}</a>
+			{/each}
+		</div>
+		{#if hasOverflow && !atStart}
+			<span class="edge start" aria-hidden="true"></span>
+		{/if}
+		{#if hasOverflow && !atEnd}
+			<span class="edge end" aria-hidden="true"></span>
+		{/if}
+	</div>
+	<div class="shortcuts">
 		{#each secondary as item (item.href)}
 			<a
 				class="icon-tab"
@@ -131,18 +140,27 @@
 			</a>
 		{/each}
 	</div>
-	{#if hasOverflow && !atStart}
-		<span class="edge start" aria-hidden="true"></span>
-	{/if}
-	{#if hasOverflow && !atEnd}
-		<span class="edge end" aria-hidden="true"></span>
-	{/if}
 </nav>
 
 <style>
 	.library-nav {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		min-width: 0;
+	}
+
+	.primary-tabs {
 		position: relative;
 		min-width: 0;
+	}
+
+	.shortcuts {
+		display: flex;
+		flex: none;
+		gap: var(--space-1);
+		padding-inline-start: var(--space-2);
+		border-inline-start: 1px solid var(--line-strong);
 	}
 
 	.rail {
@@ -236,14 +254,6 @@
 
 	a[aria-current='page']:focus-visible {
 		outline-offset: -2px;
-	}
-
-	.divider {
-		flex: none;
-		width: 1px;
-		height: 24px;
-		margin-inline: var(--space-2);
-		background: var(--line-strong);
 	}
 
 	/* A soft fade shows that more tabs wait beyond the edge. */

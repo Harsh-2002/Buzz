@@ -345,7 +345,7 @@
 				class="play"
 				type="button"
 				aria-label={dispPlaying ? 'Pause' : !ctrl && player.trackEnded ? 'Replay' : dispHasTrack ? 'Play' : 'Nothing to play'}
-				disabled={!dispHasTrack || ctrlAway}
+				disabled={!dispHasTrack || ctrlAway || player.leaseMode === 'party'}
 				aria-busy={ctrl ? false : player.buffering}
 				title={ctrlAway ? 'Away' : leaseTitle}
 				onclick={togglePlay}
