@@ -25,6 +25,7 @@
 
 	let album = $derived(data.album);
 	let detail = $derived(album.state === 'ok' ? album.value : null);
+	let hasTrackNumbers = $derived(detail?.tracks.some((track) => track.trackNumber > 0) ?? false);
 	let errorMessage = $derived(album.state === 'error' ? album.message : "Can't reach your server.");
 	let notFound = $derived(album.state === 'error' && album.code === 'not_found');
 	let discs = $derived.by(() => {
@@ -377,7 +378,7 @@
 						{#each group.tracks as track (track.id)}
 							<TrackRow
 								{track}
-								index={track.trackNumber}
+								index={hasTrackNumbers ? (track.trackNumber ?? 0) : undefined}
 								showArtwork={false}
 								showAlbum={false}
 								showArtist={showsTrackArtist(track)}

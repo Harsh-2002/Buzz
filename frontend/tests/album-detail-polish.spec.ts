@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { AlbumDetail } from '../src/lib/api/types.ts';
 import { e2ePassword, e2eUsername } from './e2e-env.ts';
 
 async function signIn(page: Page): Promise<void> {
@@ -20,6 +21,35 @@ async function settleLayout(page: Page): Promise<void> {
 }
 
 test.describe('album detail polish', () => {
+	test('hides missing track numbers and keeps numbered rows aligned', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await signIn(page);
+		await page.route(/\/api\/v1\/albums\/alb-[16](?:\?|$)/, async (route) => {
+			const response = await route.fetch();
+			const body: AlbumDetail = await response.json();
+			body.tracks[0].trackNumber = 0;
+			if (body.id === 'alb-1') {
+				body.tracks = body.tracks.slice(0, 1);
+				body.trackCount = 1;
+			} else {
+				body.tracks[1].trackNumber = 7;
+			}
+			await route.fulfill({ response, json: body });
+		});
+
+		await page.goto('/album/alb-1');
+		const rows = page.locator('.track-row');
+		await expect(rows).toHaveCount(1);
+		await expect(rows.first()).toHaveClass(/no-index/);
+		await expect(rows.first().locator('.index')).toHaveCount(0);
+
+		await page.goto('/album/alb-6');
+		await expect(rows).toHaveCount(4);
+		await expect(rows.first().locator('.index')).toHaveText('');
+		await expect(rows.nth(1).locator('.index')).toHaveText('7');
+		await expect(rows.nth(1).locator('.index')).toBeVisible();
+	});
+
 	test('composes artwork, title, actions, and discs at phone, desktop, and landscape sizes', async ({
 		page
 	}) => {

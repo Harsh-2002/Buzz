@@ -86,7 +86,7 @@
 	class:no-index={index === undefined}
 >
 	{#if index !== undefined}
-		<span class="index" aria-hidden="true">{index}</span>
+		<span class="index" aria-hidden="true">{index > 0 ? index : ''}</span>
 	{/if}
 	<button
 		class="row-play"
