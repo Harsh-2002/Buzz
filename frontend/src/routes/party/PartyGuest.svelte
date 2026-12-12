@@ -61,7 +61,7 @@
 	let guestListenStatus = $derived.by(() => {
 		if (!room?.guestAudio.enabled) return '';
 		if (!partyGuest.listeningRequested) return 'Not listening';
-		if (!room.playback.entryId) return 'Waiting for a song';
+		if (!room.playback.entryId) return 'Audio starts with the next song.';
 		switch (partyGuest.guestAudioState) {
 			case 'playing':
 				return 'Listening';
@@ -525,7 +525,7 @@
 								Add songs
 							</button>
 						{:else}
-							<p class="track-meta">Nothing playing yet.</p>
+							<p class="track-meta">The host controls playback.</p>
 						{/if}
 					{/if}
 				</div>

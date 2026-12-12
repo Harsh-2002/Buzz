@@ -509,7 +509,7 @@ func TestRemoteAccessPolicyDoesNotBlockLocalClients(t *testing.T) {
 
 	// The trusted private preview can arrive through a local reverse proxy.
 	resp, data = h.doWithHeader(http.MethodPost, "/api/v1/auth/password", "",
-		loginBody("Demo A", "fixture-usr-a", "device-lan"), "198.51.100.20")
+		loginBody("Demo A", "fixture-usr-a", "device-lan"), "172.24.16.20")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("LAN login = %d: %s", resp.StatusCode, string(data))
 	}

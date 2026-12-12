@@ -342,7 +342,20 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 
 	const settings = page.getByRole('button', { name: 'Party settings', exact: true });
 	await settings.click();
-	await page.getByRole('button', { name: 'Switch to Live Radio' }).click();
+	const switchSource = page.getByRole('button', { name: 'Switch to Live Radio' });
+	for (const width of [320, 390, 768, 1440]) {
+		await page.setViewportSize({ width, height: 844 });
+		const row = switchSource.locator('..');
+		const bounds = await row.boundingBox();
+		const action = await switchSource.boundingBox();
+		const text = await row.locator('div').first().boundingBox();
+		if (!bounds || !action || !text) throw new Error('Missing Party listening source bounds');
+		expect(action.height).toBeGreaterThanOrEqual(44);
+		expect(action.x + action.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+		expect(Math.max(action.x - text.x - text.width, action.y - text.y - text.height))
+			.toBeGreaterThanOrEqual(7.5);
+	}
+	await switchSource.click();
 	await expect(page.getByRole('button', { name: 'Switch to queue' })).toBeVisible();
 	await page.getByRole('button', { name: 'Close Party settings' }).click();
 	await expect(page.getByText('Current Track', { exact: true }).first()).toBeVisible();
