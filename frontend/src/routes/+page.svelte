@@ -4,7 +4,6 @@
 	import { preloadArt } from '#lib/art/cache.ts';
 	import Artwork from '#lib/components/Artwork.svelte';
 	import ErrorState from '#lib/components/ErrorState.svelte';
-	import Icon from '#lib/components/Icon.svelte';
 	import MediaCard from '#lib/components/MediaCard.svelte';
 	import Shelf from '#lib/components/Shelf.svelte';
 	import SignInPanel from '#lib/components/SignInPanel.svelte';
@@ -35,6 +34,7 @@
 	let continueItem = $derived(current ?? saved);
 	let position = $derived(current ? player.positionMs : (saved?.positionMs ?? 0));
 	let duration = $derived(current ? player.durationMs : (saved?.durationMs ?? 0));
+	let resumeButtonSize = $derived(`Resume · ${formatDuration(Math.max(position, duration))}`);
 	let progress = $derived(duration > 0 ? Math.min(1, position / duration) : 0);
 	let needsConnection = $derived(!current && (!network.online || session.offline));
 	let retried = $state(false);
@@ -175,10 +175,7 @@
 {#snippet libraryActions()}
 	<a class="button button--secondary" href="/library/liked">Liked Songs</a>
 	{#if stationAvailability.enabled}
-		<a class="station-link button button--secondary" href="/radio">
-			<Icon name="radio" size={20} />
-			Live Radio
-		</a>
+		<a class="button button--secondary" href="/radio">Live Radio</a>
 	{/if}
 {/snippet}
 
@@ -215,14 +212,15 @@
 				</div>
 				<div class="hero-actions">
 					<button
-						class="button button--primary"
+						class="button button--primary continue-button"
 						type="button"
+						data-size={resumeButtonSize}
 						disabled={needsConnection}
 						title={needsConnection ? 'Connect to play' : undefined}
 						aria-busy={current ? player.buffering : undefined}
 						onclick={toggleContinue}
 					>
-						{current && player.playing ? 'Pause' : 'Resume'} · {formatDuration(position)}
+						<span>{current && player.playing ? 'Pause' : 'Resume'} · {formatDuration(position)}</span>
 					</button>
 					{@render libraryActions()}
 				</div>
@@ -287,12 +285,6 @@
 {/if}
 
 <style>
-	@media (min-width: 1024px) {
-		.station-link {
-			display: none;
-		}
-	}
-
 	/*
 	 * Home: a quiet hero, then shelves. The hero keeps its two title lines and
 	 * meta line reserved so a track change never moves the shelves below it.
@@ -400,6 +392,39 @@
 		flex-wrap: wrap;
 		gap: var(--control-gap);
 		margin-top: var(--space-2);
+	}
+
+	.continue-button {
+		display: inline-grid;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.continue-button > span,
+	.continue-button::before {
+		grid-area: 1 / 1;
+	}
+
+	/* Reserve the longer action and the time at the end of this track. */
+	.continue-button::before {
+		content: attr(data-size);
+		visibility: hidden;
+	}
+
+	@media (width < 600px) {
+		.hero-copy {
+			container-type: inline-size;
+		}
+
+		.hero-actions > .button {
+			padding-inline: var(--space-2);
+			font-size: var(--text-meta);
+		}
+	}
+
+	@container (min-width: 17rem) {
+		.hero-actions {
+			flex-wrap: nowrap;
+		}
 	}
 
 	.sections {

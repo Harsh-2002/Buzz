@@ -72,10 +72,12 @@ test.describe('phase 1 product', () => {
 		await expect(hero.getByAltText('Artwork for Paper Orbit')).toBeVisible();
 		const pause = hero.getByRole('button', { name: /^Pause ·/ });
 		await expect(pause).toBeVisible();
+		const buttonWidth = (await pause.boundingBox())?.width;
 		await audio.evaluate((element: HTMLAudioElement) => {
 			element.currentTime = 13;
 		});
 		await expect(pause).toHaveText(/^Pause · 0:1[3-9]$/);
+		expect((await pause.boundingBox())?.width).toBe(buttonWidth);
 		await expect.poll(() => page.evaluate(() => {
 			const scale = (selector: string) => getComputedStyle(document.querySelector(selector)!).transform;
 			return scale('.continue-progress span') === scale('.player .progress span');
@@ -85,6 +87,7 @@ test.describe('phase 1 product', () => {
 		await pause.click();
 		const resume = hero.getByRole('button', { name: /^Resume · 0:1[3-9]$/ });
 		await expect(resume).toBeVisible();
+		expect((await resume.boundingBox())?.width).toBe(buttonWidth);
 		await resume.click();
 		await expect(pause).toBeVisible();
 		expect(await audio.evaluate((element: HTMLAudioElement) => element.currentSrc)).toBe(source);

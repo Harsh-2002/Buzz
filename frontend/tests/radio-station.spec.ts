@@ -218,16 +218,17 @@ test('a Music listener can return from private Radio using Continue listening', 
 	await page.getByLabel('Password').fill(e2ePassword);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await page.waitForURL('/');
-	await page.setViewportSize({ width: 320, height: 720 });
-	const radioLink = page.getByRole('link', { name: 'Live Radio', exact: true });
-	await expect(radioLink).toBeVisible();
-	const liked = await page.locator('.hero-actions').getByRole('link', { name: 'Liked Songs', exact: true }).boundingBox();
-	const radioBounds = await radioLink.boundingBox();
-	if (!liked || !radioBounds) throw new Error('Missing Home action bounds');
-	const gap = radioBounds.y > liked.y
-		? radioBounds.y - liked.y - liked.height
-		: radioBounds.x - liked.x - liked.width;
-	expect(gap).toBeGreaterThanOrEqual(7.5);
+	const homeActions = page.locator('.hero-actions');
+	await expect(homeActions.getByRole('link', { name: 'Live Radio', exact: true })).toBeVisible();
+	for (const width of [320, 390, 1280]) {
+		await page.setViewportSize({ width, height: 720 });
+		await expect.poll(() => homeActions.locator('.button').evaluateAll((buttons) => {
+			const [play, liked, radio] = buttons.map((button) => button.getBoundingClientRect());
+			return play.y === liked.y && liked.y === radio.y &&
+				[play, liked, radio].every((button) => button.height >= 44) &&
+				liked.x - play.right >= 7.5 && radio.x - liked.right >= 7.5;
+		}), { message: `Home actions share one row at ${width}px` }).toBe(true);
+	}
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto('/album/alb-1');
 	await page.locator('.album-hero .button--primary', { hasText: 'Play' }).click();
