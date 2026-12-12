@@ -416,6 +416,7 @@
 		}
 
 		.hero-actions > .button {
+			min-height: calc(var(--control) + var(--space-1));
 			padding-inline: var(--space-2);
 			font-size: var(--text-meta);
 		}
@@ -424,6 +425,12 @@
 	@container (min-width: 17rem) {
 		.hero-actions {
 			flex-wrap: nowrap;
+		}
+	}
+
+	@container (min-width: 22rem) {
+		.hero-actions > .button {
+			padding-inline: calc(var(--space-2) + var(--space-1) / 2);
 		}
 	}
 

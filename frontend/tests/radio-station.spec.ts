@@ -222,12 +222,12 @@ test('a Music listener can return from private Radio using Continue listening', 
 	await expect(homeActions.getByRole('link', { name: 'Live Radio', exact: true })).toBeVisible();
 	for (const width of [320, 390, 1280]) {
 		await page.setViewportSize({ width, height: 720 });
-		await expect.poll(() => homeActions.locator('.button').evaluateAll((buttons) => {
+		await expect.poll(() => homeActions.locator('.button').evaluateAll((buttons, minHeight) => {
 			const [play, liked, radio] = buttons.map((button) => button.getBoundingClientRect());
 			return play.y === liked.y && liked.y === radio.y &&
-				[play, liked, radio].every((button) => button.height >= 44) &&
+				play.height === liked.height && liked.height === radio.height && play.height >= minHeight &&
 				liked.x - play.right >= 7.5 && radio.x - liked.right >= 7.5;
-		}), { message: `Home actions share one row at ${width}px` }).toBe(true);
+		}, width < 600 ? 48 : 44), { message: `Home actions share one row at ${width}px` }).toBe(true);
 	}
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto('/album/alb-1');
