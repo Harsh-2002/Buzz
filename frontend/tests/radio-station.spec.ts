@@ -107,11 +107,6 @@ async function wireStation(page: Page, state = stationState()) {
 		}
 		return route.fulfill({ json: { entryId: 'waiting-entry', active: true, voteCount: 1, revision: 1, votesUsed: 1 } });
 	});
-	await page.route(`${api}/tracks/current/like`, (route) => {
-		expect(route.request().headers()['x-csrf-token']).toBe(state.csrfToken);
-		state.me.likes = ['current'];
-		return route.fulfill({ json: { trackId: 'current', liked: true } });
-	});
 	return { negotiations: () => negotiations, presence };
 }
 
@@ -149,9 +144,11 @@ test('Radio controls and queue reflow on compact screens and with enlarged text'
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 	await listen.focus();
 	await page.keyboard.press('Tab');
-	await expect(page.getByRole('button', { name: 'Like on Radio' })).toBeFocused();
-	await page.keyboard.press('Tab');
-	await expect(page.getByRole('button', { name: 'Share Radio' })).toBeFocused();
+	if (await page.getByRole('button', { name: 'Retry updates' }).evaluateAll(
+		(buttons) => buttons.includes(document.activeElement as HTMLButtonElement)
+	)) await page.keyboard.press('Tab');
+	await expect(page.getByRole('button', { name: /Vote for Live at the Observatory/ })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Share Radio' })).toHaveCount(0);
 });
 
 test('public Radio follows pushed state, plays only after a tap, and pauses locally', async ({ page }) => {
@@ -176,8 +173,7 @@ test('public Radio follows pushed state, plays only after a tap, and pauses loca
 	});
 	await page.getByRole('button', { name: /Vote for Waiting Track/ }).click();
 	await expect(page.getByRole('button', { name: /Vote for Waiting Track/ })).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: 'Like on Radio' }).click();
-	await expect(page.getByRole('button', { name: 'Like on Radio' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Add to Liked Songs' })).toHaveCount(0);
 	await expect(page.locator('audio')).toHaveCount(1);
 
 	await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -206,6 +202,11 @@ test('private or disabled Radio shows the appropriate gate', async ({ page }) =>
 
 test('a Music listener can leave the station and recover their paused song', async ({ page }) => {
 	const fixture = await wireStation(page);
+	await page.route(`${api}/tracks/current/library-track`, async (route) => {
+		const detail = await page.request.get('/api/v1/tracks/trk-101');
+		const { id, favorite } = await detail.json();
+		return route.fulfill({ json: { id, favorite } });
+	});
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.route(`${api}/availability`, (route) =>
 		route.fulfill({ json: { enabled: true, public: false } })
@@ -236,6 +237,18 @@ test('a Music listener can leave the station and recover their paused song', asy
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
 	await expect(page.getByRole('button', { name: 'Listen live' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Share Radio' })).toHaveCount(0);
+	const radioTrack = page.getByRole('region', { name: 'Current Track' });
+	for (const [next, label] of [[true, 'Add to Liked Songs'], [false, 'Remove from Liked Songs']] as const) {
+		const detail = await page.request.get('/api/v1/tracks/trk-101');
+		if ((await detail.json()).favorite !== next) {
+			const response = page.waitForResponse((res) => res.url().endsWith('/api/v1/tracks/trk-101/favorite') &&
+				res.request().method() === (next ? 'PUT' : 'DELETE'));
+			await radioTrack.getByRole('button', { name: label }).click();
+			expect((await response).ok()).toBe(true);
+		}
+		await expect(radioTrack.getByRole('button', { name: next ? 'Remove from Liked Songs' : 'Add to Liked Songs' }))
+			.toHaveAttribute('aria-pressed', String(next));
+	}
 	expect(fixture.negotiations()).toBe(0);
 	expect(await isPaused()).toBe(false);
 
@@ -335,6 +348,15 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 	await page.getByLabel('Password').fill(e2ePassword);
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await page.waitForURL('/');
+	await page.goto('/settings');
+	const publicRadio = page.getByRole('switch', { name: 'Public Radio', exact: true });
+	await expect(publicRadio).toBeChecked();
+	await publicRadio.click();
+	await expect(publicRadio).not.toBeChecked();
+	const availability = () => page.request.get('/api/v1/radio/availability').then((r) => r.json());
+	await expect.poll(async () => (await availability()).public).toBe(false);
+	await publicRadio.click();
+	await expect.poll(async () => (await availability()).public).toBe(true);
 	await page.goto('/party');
 	await page.getByLabel('Party name').fill('Radio listening test');
 	await page.getByRole('button', { name: 'Start a party', exact: true }).click();

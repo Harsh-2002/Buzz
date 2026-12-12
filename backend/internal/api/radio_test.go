@@ -108,6 +108,58 @@ func TestRadioDisabled(t *testing.T) {
 	}
 }
 
+func TestRadioPublicSetting(t *testing.T) {
+	cfg := config.Config{
+		DataDir: t.TempDir(), Fixtures: true, FixtureSeed: seedPath(t),
+		PublicOrigin: testOrigin, Radio: config.RadioConfig{Enabled: true, Public: true},
+	}
+	h := startStation(t, cfg)
+	const path = "/api/v1/radio/settings"
+	guest := *h
+	guestClient := *h.client
+	guestClient.Jar, _ = cookiejar.New(nil)
+	guest.client = &guestClient
+	guest.stationState()
+	if resp, _ := guest.do("GET", path, "", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("guest could read administrative settings")
+	}
+	h.login("Demo B", "fixture-usr-b", "radio-settings-member")
+	if resp, _ := h.do("PUT", path, h.csrf, map[string]bool{"public": false}); resp.StatusCode != http.StatusForbidden {
+		t.Fatal("non-administrator could change public access")
+	}
+	h.login("Demo A", "fixture-usr-a", "radio-settings-owner")
+	if resp, _ := h.do("PUT", path, "", map[string]bool{"public": false}); resp.StatusCode != http.StatusForbidden {
+		t.Fatal("administrator changed access without CSRF")
+	}
+	stream, err := guest.client.Get(h.server.URL + "/api/v1/radio/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("guest stream status = %d", stream.StatusCode)
+	}
+	if resp, body := h.do("PUT", path, h.csrf, map[string]bool{"public": false}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("administrator could not close access: %d %s", resp.StatusCode, body)
+	}
+	if _, err := io.Copy(io.Discard, stream.Body); err != nil {
+		t.Fatalf("guest event stream did not close cleanly: %v", err)
+	}
+	expectAvailability(t, &guest, true, false)
+	if resp, _ := guest.do("GET", "/api/v1/radio/state", "", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("guest retained private station access")
+	}
+	h.stationState()
+
+	h.app.StopRadio()
+	h.server.Close()
+	if err := h.app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := startStation(t, cfg)
+	expectAvailability(t, restarted, true, false)
+}
+
 func TestRadioPrivateBoundaryAndLogout(t *testing.T) {
 	cfg := config.Config{
 		DataDir: t.TempDir(), Fixtures: true, FixtureSeed: seedPath(t),
@@ -200,19 +252,59 @@ func TestRadioSharedPublicProgramAndRestart(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("station cookie authorized the Music catalog")
 	}
+	libraryPath := "/api/v1/radio/tracks/" + memberState.Current.TrackID + "/library-track"
+	resp, _ = guest.do("GET", libraryPath, "", nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatal("station cookie authorized the library lookup")
+	}
+	readLink := func() (string, bool) {
+		t.Helper()
+		resp, body := h.do("GET", libraryPath, "", nil)
+		var link struct {
+			ID       string
+			Favorite bool
+		}
+		if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &link) != nil ||
+			!strings.HasPrefix(link.ID, "trk-") || !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
+			t.Fatalf("library track = %d %s", resp.StatusCode, body)
+		}
+		return link.ID, link.Favorite
+	}
+	id, original := readLink()
+	for _, favorite := range []bool{!original, original} {
+		method := "DELETE"
+		if favorite {
+			method = "PUT"
+		}
+		resp, body := h.do(method, "/api/v1/tracks/"+id+"/favorite", h.csrf, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("track favorite = %d %s", resp.StatusCode, body)
+		}
+		if _, got := readLink(); got != favorite {
+			t.Fatal("Radio lookup did not reflect the library favorite")
+		}
+	}
+	resp, _ = h.do("GET", "/api/v1/radio/tracks/unknown/library-track", "", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatal("unknown station track should not resolve")
+	}
 	resp, _ = h.do("POST", "/api/v1/auth/logout", memberState.CSRFToken, nil)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatal("station CSRF authorized a Music mutation")
 	}
 
 	candidate := state.Round.Entries[0].ID
-	for _, path := range []string{
-		"/api/v1/radio/entries/" + candidate + "/vote",
-		"/api/v1/radio/tracks/" + state.Current.TrackID + "/like",
+	resp, body := guest.do("PUT", "/api/v1/radio/entries/"+candidate+"/vote", state.CSRFToken, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("public vote = %d %s", resp.StatusCode, body)
+	}
+	for _, route := range []struct{ method, path string }{
+		{"PUT", "/api/v1/radio/tracks/" + state.Current.TrackID + "/like"},
+		{"POST", "/api/v1/radio/slots/unknown/reactions"},
 	} {
-		resp, body := guest.do("PUT", path, state.CSRFToken, nil)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("%s = %d %s", path, resp.StatusCode, body)
+		resp, _ := guest.do(route.method, route.path, state.CSRFToken, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("legacy station reaction %s = %d", route.path, resp.StatusCode)
 		}
 	}
 	if trackArt := state.Current.Track.ArtURL; trackArt != "" {
@@ -224,7 +316,7 @@ func TestRadioSharedPublicProgramAndRestart(t *testing.T) {
 			t.Fatalf("station artwork status/cache = %d %s", resp.StatusCode, resp.Header.Get("Cache-Control"))
 		}
 	}
-	resp, body := guest.do("POST", "/api/v1/radio/playback", state.CSRFToken, map[string]any{"transports": []string{"aac-native"}})
+	resp, body = guest.do("POST", "/api/v1/radio/playback", state.CSRFToken, map[string]any{"transports": []string{"aac-native"}})
 	var playback struct{ URL string }
 	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &playback) != nil || !strings.HasPrefix(playback.URL, "/radio/live/") {
 		t.Fatalf("playback negotiation = %d %s", resp.StatusCode, body)
@@ -285,8 +377,7 @@ func TestRadioSharedPublicProgramAndRestart(t *testing.T) {
 	restarted.client.Jar.SetCookies(newURL, guestCookies)
 	restored := waitForStation(restarted)
 	if restored.Epoch == state.Epoch || restored.Current.TrackID != state.Current.TrackID ||
-		restored.Me.ID != state.Me.ID || len(restored.Me.Votes) != 1 || restored.Me.Votes[0] != candidate ||
-		len(restored.Me.Likes) != 1 || restored.Me.Likes[0] != state.Current.TrackID {
-		t.Fatal("restart did not restore the program and listener's ballot and like")
+		restored.Me.ID != state.Me.ID || len(restored.Me.Votes) != 1 || restored.Me.Votes[0] != candidate {
+		t.Fatal("restart did not restore the program and listener's ballot")
 	}
 }

@@ -30,7 +30,6 @@ type Options struct {
 	APIHandler       http.Handler
 	UIHandler        http.Handler
 	RadioHandler     http.Handler
-	RadioPublic      bool
 	ReadinessTimeout time.Duration
 }
 
@@ -74,10 +73,11 @@ func New(opts Options) (*Server, error) {
 	mux.Handle("/api/v1/radio/", radio)
 	mux.Handle("/radio/live", radio)
 	mux.Handle("/radio/live/", radio)
-	mux.HandleFunc("GET /api/v1/radio/availability", func(w http.ResponseWriter, _ *http.Request) {
-		enabled := opts.RadioHandler != nil
-		writeJSON(w, http.StatusOK, map[string]bool{"enabled": enabled, "public": enabled && opts.RadioPublic})
-	})
+	if opts.RadioHandler == nil {
+		mux.HandleFunc("GET /api/v1/radio/availability", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]bool{"enabled": false, "public": false})
+		})
+	}
 	// Unknown API and trailing health paths must never fall through to the
 	// SPA shell. More specific /api/v1/ routes still win over these guards.
 	mux.HandleFunc("/api", notFound)

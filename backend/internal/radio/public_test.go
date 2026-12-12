@@ -35,7 +35,7 @@ func publicState(t *testing.T, env *testEnv, token string) (*httptest.ResponseRe
 
 func TestPublicModeGuestCreationAndReuse(t *testing.T) {
 	env := newTestEnv(t)
-	env.api.public = true
+	env.api.public = func() bool { return true }
 	env.handler = newHandler(env.api)
 
 	firstRecorder, firstState, token := publicState(t, env, "")
@@ -72,7 +72,7 @@ func TestPublicModeGuestCreationAndReuse(t *testing.T) {
 
 func TestCrossOriginBrowserDoesNotMintGuest(t *testing.T) {
 	env := newTestEnv(t)
-	env.api.public = true
+	env.api.public = func() bool { return true }
 	for _, site := range []string{"cross-site", "same-site"} {
 		response := request(t, env.handler, http.MethodGet, "/api/v1/radio/state", nil,
 			map[string]string{"Sec-Fetch-Site": site}, "")
@@ -90,7 +90,7 @@ func TestCrossOriginBrowserDoesNotMintGuest(t *testing.T) {
 
 func TestPublicModeGuestActionsAndAdminGate(t *testing.T) {
 	env := newTestEnv(t)
-	env.api.public = true
+	env.api.public = func() bool { return true }
 	env.handler = newHandler(env.api)
 	_, state, token := publicState(t, env, "")
 	if token == "" {
@@ -124,7 +124,7 @@ func TestPublicModeGuestActionsAndAdminGate(t *testing.T) {
 
 func TestPublicModeInvalidAndExpiredCookiesCreateFreshGuest(t *testing.T) {
 	env := newTestEnv(t)
-	env.api.public = true
+	env.api.public = func() bool { return true }
 	env.handler = newHandler(env.api)
 	_, first, _ := publicState(t, env, "")
 	if first.Me.ID == "" {
@@ -166,7 +166,7 @@ func TestPublicModeInvalidAndExpiredCookiesCreateFreshGuest(t *testing.T) {
 
 func TestInviteModeStillRequiresSession(t *testing.T) {
 	env := newTestEnv(t)
-	env.api.public = false
+	env.api.public = func() bool { return false }
 	env.handler = newHandler(env.api)
 	recorder := request(t, env.handler, http.MethodGet, "/api/v1/radio/state", nil, nil, "")
 	if recorder.Code != http.StatusUnauthorized {

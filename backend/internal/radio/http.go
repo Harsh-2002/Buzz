@@ -38,7 +38,7 @@ type api struct {
 	playout         *playout.Engine
 	affinity        *affinity.Service
 	artwork         *artwork.Service
-	public          bool
+	public          func() bool
 	logger          *slog.Logger
 	admission       admission
 }
@@ -249,7 +249,7 @@ func (a *api) identityForState(w http.ResponseWriter, r *http.Request) (*auth.Id
 		}
 	}
 	principal := musicPrincipal(r)
-	if principal == "" && !a.public {
+	if principal == "" && (a.public == nil || !a.public()) {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "authentication required")
 		return nil, "", false
 	}

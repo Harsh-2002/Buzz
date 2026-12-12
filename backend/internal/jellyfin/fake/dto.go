@@ -143,12 +143,15 @@ type userDTO struct {
 }
 
 func (h *Handler) userDTO(u *User) userDTO {
+	h.mu.Lock()
+	radioAdmin := h.radioToken != "" && u.UpstreamID == h.seed.Users[0].UpstreamID
+	h.mu.Unlock()
 	return userDTO{
 		ID:       u.UpstreamID,
 		Name:     u.Name,
 		ServerID: h.seed.Server.ID,
 		Policy: userPolicyDTO{
-			IsAdministrator:       false,
+			IsAdministrator:       radioAdmin,
 			IsDisabled:            false,
 			EnableMediaPlayback:   true,
 			EnableRemoteAccess:    true,

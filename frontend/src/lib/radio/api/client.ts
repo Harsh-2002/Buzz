@@ -1,7 +1,6 @@
 import type {
 	ApiErrorBody,
 	FeedbackRequest,
-	LikeResult,
 	PlaybackHandleStatus,
 	PlaybackRequest,
 	PlaybackSession,
@@ -89,12 +88,6 @@ export class RadioApi {
 	setVote(entryId: string, active: boolean): Promise<VoteResult> {
 		return this.request<VoteResult>(`/entries/${encodeURIComponent(entryId)}/vote`, {
 			method: active ? 'PUT' : 'DELETE'
-		});
-	}
-
-	setLike(trackId: string, liked: boolean): Promise<LikeResult | undefined> {
-		return this.request<LikeResult | undefined>(`/tracks/${encodeURIComponent(trackId)}/like`, {
-			method: liked ? 'PUT' : 'DELETE'
 		});
 	}
 

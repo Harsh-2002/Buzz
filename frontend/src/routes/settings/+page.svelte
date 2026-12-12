@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Switch from '#lib/components/Switch.svelte';
+	import RadioAccessSetting from '#lib/radio/RadioAccessSetting.svelte';
 	import { likedDownload } from '#lib/state/liked-download.svelte.ts';
 	import { purgeArt } from '#lib/art/cache.ts';
 	import { purgeCatalog } from '#lib/cache/catalog.ts';
@@ -539,6 +540,7 @@
 			Playback streams direct-play audio. When native playback isn't available, Jellyfin can
 			serve a compatible MP3 stream; tracks Jellyfin can't convert show an error.
 		</p>
+		<RadioAccessSetting />
 	</section>
 
 	<section class="section" id="devices" aria-labelledby="devices-title">

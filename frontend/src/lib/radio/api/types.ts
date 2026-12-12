@@ -152,11 +152,6 @@ export interface VoteResult {
 	votesUsed: number;
 }
 
-export interface LikeResult {
-	trackId: string;
-	liked: boolean;
-}
-
 export interface ReactionResult {
 	slotId: string;
 	counts: Record<ReactionKind, number>;

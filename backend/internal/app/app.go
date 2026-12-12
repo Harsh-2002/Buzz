@@ -183,11 +183,16 @@ func NewWithRecs(cfg config.Config, recsCfg recs.Config) (*App, error) {
 			cleanup()
 			return nil, errors.New("MUSIC_RADIO_ENABLED requires a Jellyfin upstream")
 		}
+		visibility, err := api.NewRadioVisibility(context.Background(), st, cfg.Radio.Public)
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("load Radio access: %w", err)
+		}
 		stationOpts := radio.Options{
 			DataDir: filepath.Join(cfg.DataDir, "radio"), JellyfinURL: upstreamURL,
 			APIKeyFile: cfg.Radio.APIKeyFile, UserID: cfg.Radio.UserID, LibraryID: cfg.Radio.LibraryID,
 			AllAudio: cfg.Radio.AllAudio, AllowHTTP: cfg.Radio.AllowHTTP, CrossfadePath: cfg.Radio.CrossfadePath,
-			PublicOrigin: origin, Public: cfg.Radio.Public, ClientAddress: apiServer.RadioClientAddress,
+			PublicOrigin: origin, Public: visibility.Public, ClientAddress: apiServer.RadioClientAddress,
 		}
 		if fakeHandler != nil {
 			stationOpts.FixtureAPIKey, stationOpts.UserID, stationOpts.LibraryID, err = fakeHandler.EnableRadio()
@@ -203,7 +208,7 @@ func NewWithRecs(cfg config.Config, recsCfg recs.Config) (*App, error) {
 			cleanup()
 			return nil, fmt.Errorf("configure Radio station: %w", err)
 		}
-		radioHandler = apiServer.RadioAccess(station, cfg.Radio.Public)
+		radioHandler = apiServer.RadioAccess(station, visibility)
 		apiServer.EnableStationDevices()
 	}
 
@@ -214,7 +219,7 @@ func NewWithRecs(cfg config.Config, recsCfg recs.Config) (*App, error) {
 	}
 	root, err := server.New(server.Options{
 		DataDir: cfg.DataDir, Upstream: jf, Database: st, APIHandler: apiHandler, UIHandler: uiHandler,
-		RadioHandler: radioHandler, RadioPublic: cfg.Radio.Public,
+		RadioHandler: radioHandler,
 	})
 	if err != nil {
 		cleanup()

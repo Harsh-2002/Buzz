@@ -51,10 +51,11 @@ Music library) is a constant or derived.
 
 ### Radio station
 
-Set `MUSIC_RADIO_ENABLED=1` to enable the station. Leave `MUSIC_RADIO_PUBLIC`
-unset or set it to `0` to require Music sign-in. Set it to `1` to allow
-anonymous listening and voting at `/radio`. These are startup settings;
-restart to apply them. The station stores its data in `radio/` under
+Set `MUSIC_RADIO_ENABLED=1` to enable the station. Jellyfin administrators
+can turn anonymous listening and voting on or off under **Settings → Playback → Public Radio**,
+without a restart. Radio is private by default. `MUSIC_RADIO_PUBLIC` only
+seeds the initial value for existing deployments; the saved setting wins
+thereafter. The station stores its data in `radio/` under
 `MUSIC_DATA_DIR`, separately from `music.db`.
 
 On a real upstream, set `MUSIC_RADIO_JELLYFIN_API_KEY_FILE` to the path of the

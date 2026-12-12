@@ -3172,11 +3172,11 @@ The integrated station is served at `/radio`. Station JSON and events use
 `/api/v1/radio/`; live media uses `/radio/live/`. These prefixes belong to the
 Radio subsystem. Within them the existing Radio wire contract applies: the
 initial `GET /api/v1/radio/state` snapshot, SSE `events`, playback negotiation,
-session-bound media, votes, likes, and artwork. Every URL returned by the
+session-bound media, votes, and artwork. Every URL returned by the
 station, including playlist segment URLs, stays on the Music origin and in
 the Radio namespace.
 
-`GET /api/v1/radio/availability` returns `{enabled, public}` as booleans
+`GET /api/v1/radio/availability` returns the current `{enabled, public}` booleans
 without creating a session or revealing station content. It is available
 when the station is disabled, has `Cache-Control: no-store`, and lets the
 Music shell omit station navigation on deployments without Radio.
@@ -3189,6 +3189,24 @@ Turning public access on permits standalone Radio listeners. Their station
 session and CSRF token authorize neither Music nor station administration.
 The initial station state can establish a listener session. Station access
 does not change the existing authorization rules for Music, Devices or Party.
+
+`GET /api/v1/radio/settings` and `PUT /api/v1/radio/settings` are available
+only to a signed-in Jellyfin administrator when the station is enabled.
+Both return `{public}`. `PUT` takes `{"public":true|false}` and requires the
+Buzz session's normal CSRF and origin checks. The value persists across
+restarts. Turning it off cancels active anonymous requests, including live
+audio and events; signed-in listeners stay connected.
+
+`GET /api/v1/radio/tracks/{trackID}/library-track` requires a Buzz session
+even when Radio is public. For a current or recently aired station track
+that also exists in the listener's visible library, it returns
+`{id, favorite}` with the app track ID and current library favorite.
+Unknown, unaired, or invisible tracks return `404 not_found`. The response
+is `private, no-store` and never includes an upstream ID. Buzz uses the
+existing `/api/v1/tracks/{id}/favorite` endpoint to add or remove this
+track from Liked Songs, including the existing recommendation update.
+Station votes are separate from library favorites. Buzz does not expose the
+legacy station likes or reactions endpoints.
 
 ### Radio as a Party source
 

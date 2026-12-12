@@ -67,14 +67,6 @@ export class RadioStore {
 	lastUpdatedMs = $state<number | null>(null);
 	notice = $state('');
 	pendingVotes = $state<string[]>([]);
-	/**
-	 * In-flight optimistic mutations, keyed by track/entry. These are guards,
-	 * not rendered state: the optimistic value itself is the feedback, so a
-	 * pending like/vote never disables a control. While a mutation is in
-	 * flight, a background snapshot refresh reapplies the intent instead of
-	 * overwriting the optimistic value (see `reapplyPendingLikes`).
-	 */
-	private pendingLikes = new Map<string, { liked: boolean; previousLiked: boolean }>();
 	private pendingVoteIntents = new Map<string, boolean>();
 	retryAttempt = $state(0);
 	retryDelayMs = $state(0);
@@ -135,15 +127,6 @@ export class RadioStore {
 		return this.snapshot?.current?.id ?? null;
 	}
 
-	get isLiked(): boolean {
-		const track = this.currentTrack;
-		return !!track && this.isTrackLiked(track.id);
-	}
-
-	isTrackLiked(trackId: string): boolean {
-		return !!this.snapshot?.me.likes.includes(trackId);
-	}
-
 	get votesUsed(): number {
 		return this.snapshot?.me.votes.length ?? 0;
 	}
@@ -184,7 +167,6 @@ export class RadioStore {
 		this.connectionMessage = '';
 		this.lastUpdatedMs = null;
 		this.pendingVotes = [];
-		this.pendingLikes.clear();
 		this.pendingVoteIntents.clear();
 		this.refreshAgain = false;
 		this.restartAfterRefresh = false;
@@ -234,7 +216,6 @@ export class RadioStore {
 		this.noticeTimer = null;
 		this.api.setCsrfToken(null);
 		this.pendingVotes = [];
-		this.pendingLikes.clear();
 		this.pendingVoteIntents.clear();
 		this.snapshot = null;
 		this.connection = 'idle';
@@ -293,7 +274,6 @@ export class RadioStore {
 		// flight would otherwise carry the pre-mutation server value and
 		// visibly flip the control back; reapply the pending intent so the
 		// settled mutation is the only state change the user sees.
-		this.reapplyPendingLikes(state);
 		this.reapplyPendingVotes(state);
 		this.snapshot = state;
 		this.nowMs = state.serverTimeMs;
@@ -301,12 +281,6 @@ export class RadioStore {
 		this.lastUpdatedMs = Date.now();
 		this.startClock();
 		this.player.syncState(state);
-	}
-
-	private reapplyPendingLikes(state: RadioState): void {
-		for (const [trackId, intent] of this.pendingLikes) {
-			this.setTrackLiked(state, trackId, intent.liked);
-		}
 	}
 
 	private reapplyPendingVotes(state: RadioState): void {
@@ -322,13 +296,6 @@ export class RadioStore {
 					: [...state.me.votes, entryId]
 				: state.me.votes.filter((id) => id !== entryId);
 		}
-	}
-
-	private setTrackLiked(state: RadioState, trackId: string, liked: boolean): void {
-		if (state.me.likes.includes(trackId) === liked) return;
-		state.me.likes = liked
-			? [...state.me.likes, trackId]
-			: state.me.likes.filter((id) => id !== trackId);
 	}
 
 	private applyProgramData(data: ProgramChangedData | unknown): boolean {
@@ -655,7 +622,6 @@ export class RadioStore {
 		this.connection = state;
 		this.connectionMessage = message;
 		this.pendingVotes = [];
-		this.pendingLikes.clear();
 		this.pendingVoteIntents.clear();
 		this.lastUpdatedMs = null;
 		this.refreshAgain = false;
@@ -666,55 +632,6 @@ export class RadioStore {
 	}
 
 	/* ---- mutations ------------------------------------------------------- */
-
-	toggleLike(trackId = this.currentTrack?.id): void {
-		const state = this.snapshot;
-		if (!trackId || !state) return;
-		if (this.pendingLikes.has(trackId)) return;
-
-		const liked = state.me.likes.includes(trackId);
-		const nextLiked = !liked;
-		this.setTrackLiked(state, trackId, nextLiked);
-
-		const pending = { liked: nextLiked, previousLiked: liked };
-		this.pendingLikes.set(trackId, pending);
-		void this.commitLike(trackId, pending);
-	}
-
-	private async commitLike(
-		trackId: string,
-		pending: { liked: boolean; previousLiked: boolean }
-	): Promise<void> {
-		const seq = this.connectSeq;
-		try {
-			const result = await this.api.setLike(trackId, pending.liked);
-			if (seq !== this.connectSeq) return;
-			const state = this.snapshot;
-			if (state) {
-				this.setTrackLiked(
-					state,
-					trackId,
-					typeof result?.liked === 'boolean' ? result.liked : pending.liked
-				);
-			}
-			this.announce(pending.liked ? 'Liked on Radio.' : 'Removed from Radio likes.');
-		} catch (error) {
-			if (seq !== this.connectSeq) return;
-			if (this.snapshot) this.setTrackLiked(this.snapshot, trackId, pending.previousLiked);
-			if (isAuthFailure(error)) {
-				this.handleAuthFailure(error);
-				return;
-			}
-			if (isCsrfFailure(error)) {
-				this.announce('Your session check expired. Refreshing the station…');
-				this.scheduleStateRefresh(0);
-				return;
-			}
-			this.announce('Could not update your like. Try again.');
-		} finally {
-			if (this.pendingLikes.get(trackId) === pending) this.pendingLikes.delete(trackId);
-		}
-	}
 
 	toggleVote(entryId: string): void {
 		const state = this.snapshot;

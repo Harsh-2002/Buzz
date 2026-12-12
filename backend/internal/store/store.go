@@ -435,6 +435,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			revision INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (server_id, user_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS radio_settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			public INTEGER NOT NULL CHECK (public IN (0, 1))
+		)`,
 		// Additive: remembered Party guest devices. Only the SHA-256 of the
 		// identity cookie is stored, with the chosen display name.
 		`CREATE TABLE IF NOT EXISTS party_guest_identity (

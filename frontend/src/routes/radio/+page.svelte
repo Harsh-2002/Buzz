@@ -1,29 +1,35 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { request } from '#lib/api/client.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import { formatDuration } from '#lib/format.ts';
 	import { radio, retainRadio } from '#lib/radio/index.ts';
 	import { stopStationOutput, toggleStationOutput } from '#lib/radio/device-output.svelte.ts';
 	import { devices } from '#lib/devices/store.svelte.ts';
+	import { favorites } from '#lib/state/favorites.svelte.ts';
 	import { player as musicPlayer } from '#lib/state/player.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import RadioArtwork from '#lib/radio/RadioArtwork.svelte';
 	import { RadioVisualizer } from '#lib/radio/player/visualizer.svelte.ts';
-	import { stationAvailability } from '#lib/state/station-availability.svelte.ts';
 
 	const player = radio.player;
 	const visualizer = new RadioVisualizer();
+	type LibraryFavorite = { id: string; favorite: boolean };
 	let waveform = $state<HTMLCanvasElement>();
-	let shareInput = $state<HTMLInputElement>();
-	let shareUrl = $state('');
-	let shareBusy = $state(false);
-	let shareStatus = $state('');
+	let resolvedFavorite = $state<{ stationID: string; accountKey: string; track: LibraryFavorite } | null>(null);
 	let playbackNotice = $state('');
 	let expanded = $state(false);
 	let standalone = $derived(!session.signedIn);
 	let partyOwnsAudio = $derived(musicPlayer.leaseMode === 'party');
 	let slot = $derived(radio.listeningSlot);
 	let track = $derived(slot?.track ?? null);
+	let libraryTrack = $derived(
+		session.signedIn && resolvedFavorite?.stationID === track?.id && resolvedFavorite?.accountKey === session.accountKey
+			? resolvedFavorite?.track ?? null : null
+	);
+	let liked = $derived(libraryTrack ? favorites.effectiveTrack(libraryTrack) : false);
+	let favoriteLabel = $derived(liked ? 'Remove from Liked Songs' : 'Add to Liked Songs');
+	let favoriteError = $derived(libraryTrack ? favorites.failureFor(libraryTrack.id) : null);
 	let station = $derived(radio.snapshot?.station);
 	let next = $derived(radio.nextListeningSlot?.track ?? null);
 	let recent = $derived(radio.snapshot?.recent
@@ -83,10 +89,18 @@
 	});
 
 	$effect(() => {
-		if (shareInput) {
-			shareInput.focus();
-			shareInput.select();
-		}
+		const accountKey = session.accountKey;
+		const stationID = track?.id;
+		if (!accountKey || !session.signedIn || !stationID) return;
+		const controller = new AbortController();
+		void request<LibraryFavorite>(`/radio/tracks/${encodeURIComponent(stationID)}/library-track`, {
+			signal: controller.signal
+		}).then((track) => {
+			if (!controller.signal.aborted) resolvedFavorite = { stationID, accountKey, track };
+		}).catch(() => {
+			if (!controller.signal.aborted) resolvedFavorite = null;
+		});
+		return () => controller.abort();
 	});
 
 	async function togglePlay(): Promise<void> {
@@ -94,30 +108,6 @@
 		if (player.audioElement && !player.playing) visualizer.activate(player.audioElement);
 	}
 
-	async function share(): Promise<void> {
-		const url = new URL('/radio', window.location.origin).href;
-		shareBusy = true;
-		shareUrl = '';
-		shareStatus = '';
-		try {
-			if (navigator.share) {
-				try {
-					await navigator.share({ title: 'Radio', url });
-					return;
-				} catch (error) {
-					if (error instanceof DOMException && error.name === 'AbortError') return;
-				}
-			}
-			try {
-				await navigator.clipboard.writeText(url);
-				shareStatus = 'Radio link copied.';
-			} catch {
-				shareUrl = url;
-			}
-		} finally {
-			shareBusy = false;
-		}
-	}
 </script>
 
 <svelte:head>
@@ -126,10 +116,10 @@
 </svelte:head>
 
 <div class="radio" class:standalone>
-	<header class="station-heading">
+	<header class="page-header station-heading">
 		<h1 class="page-header__title">Radio</h1>
 		{#if station}
-			<div class="station-status">
+			<div class="page-header__meta station-status">
 				<span class="signal" class:on-air={station.status === 'on_air'}>{stationLabel}</span>
 				<span>{station.listeners} {station.listeners === 1 ? 'listener' : 'listeners'}</span>
 			</div>
@@ -184,22 +174,17 @@
 							<Icon name={joining ? 'close' : player.playing ? 'pause' : 'play'} size={20} />
 							{playbackLabel}
 						</button>
-						<button type="button" class="button button--secondary icon-button"
-							aria-label="Like on Radio" title="Like on Radio" aria-pressed={radio.isLiked}
-							disabled={!track} onclick={() => radio.toggleLike()}>
-							<Icon name="heart" size={20} filled={radio.isLiked} />
-						</button>
-						{#if stationAvailability.public}
-							<button type="button" class="button button--secondary icon-button" aria-label="Share Radio"
-								title="Share Radio" disabled={shareBusy} onclick={share}>
-								<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-									stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-									<path d="M12 15V3m-4 4 4-4 4 4M6 11H4v10h16V11h-2" />
-								</svg>
+						{#if libraryTrack}
+							{@const favorite = libraryTrack}
+							<button type="button" class="icon-button" aria-label={favoriteLabel}
+								title={favoriteError ?? favoriteLabel} aria-pressed={liked}
+								disabled={favorites.isPending(favorite.id)}
+								onclick={() => favorites.setTrack(favorite)}>
+								<Icon name="heart" size={18} filled={liked} />
 							</button>
 						{/if}
 						{#if player.audioElement && !partyOwnsAudio && !joining}
-							<button type="button" class="button button--secondary icon-button"
+							<button type="button" class="icon-button" class:button={standalone} class:button--secondary={standalone}
 								aria-label="Stop listening" title="Stop listening" onclick={stopStationOutput}>
 								<Icon name="close" size={18} />
 							</button>
@@ -209,14 +194,11 @@
 						{#if partyOwnsAudio}
 							<p>Party is using this player. <a href="/party">Open Party</a></p>
 						{/if}
-						<span role="status">{playbackNotice || shareStatus || (radio.isConnectionWarning ? radio.connectionMessage : partyOwnsAudio ? '' : detail)}</span>
+						<span role="status">{playbackNotice || favoriteError || (radio.isConnectionWarning ? radio.connectionMessage : partyOwnsAudio ? '' : detail)}</span>
 						{#if radio.isConnectionWarning}
 							<button type="button" class="button button--quiet" onclick={() => radio.retryConnection()}>Retry updates</button>
 						{/if}
 					</div>
-					{#if shareUrl}
-						<label class="share-copy">Radio link <input bind:this={shareInput} readonly value={shareUrl} /></label>
-					{/if}
 				</div>
 			</section>
 
@@ -246,7 +228,7 @@
 							{#each visibleQueue as entry (entry.id)}
 								<li class="entry">
 									<div class="thumb"><RadioArtwork track={entry.track} /></div>
-								<div class="entry-copy" dir="auto">
+									<div class="entry-copy" dir="auto">
 										<p>{entry.track.title}</p>
 										<span>{entry.track.artist}</span>
 									</div>
@@ -293,17 +275,21 @@
 </div>
 
 <style>
-	.radio { max-width: 70rem; margin-inline: auto; }
-	.station-heading, .section-heading {
+	.radio { max-width: 70rem; }
+	.standalone { margin-inline: auto; }
+	.standalone .station-heading, .section-heading {
 		display: flex;
 		align-items: baseline;
 		flex-wrap: wrap;
 		justify-content: space-between;
 		gap: var(--space-2) var(--space-4);
 	}
-	.station-heading { margin-block-end: var(--space-5); }
 	.station-status { display: flex; align-items: baseline; gap: var(--space-1) var(--space-3); flex-wrap: wrap; }
-	.standalone .station-heading { padding-block-end: var(--space-4); border-block-end: 1px solid var(--line); }
+	.standalone .station-heading {
+		margin-block-end: var(--space-5);
+		padding-block-end: var(--space-4);
+		border-block-end: 1px solid var(--line);
+	}
 	.station-status, .section-heading > span, .times, .detail, .artist, .entry-copy span {
 		color: var(--muted);
 		font-size: var(--text-meta);
@@ -341,15 +327,31 @@
 	.connection > button { padding-inline: var(--space-2); }
 	.connection > p { margin: 0; }
 	.connection a { text-decoration: underline; }
-	.station { display: grid; gap: var(--space-6); }
+	.station { display: grid; gap: var(--section-gap); }
+	.standalone .station { gap: var(--space-6); }
 	.stage, .player-copy { min-width: 0; }
+	.stage {
+		display: grid;
+		align-items: start;
+		gap: var(--space-4);
+	}
+	.radio:not(.standalone) .stage {
+		padding-block-end: var(--space-3);
+		border-block-end: 1px solid var(--line);
+	}
 	.cover {
-		width: min(60%, 31svh, 13rem);
+		width: min(100%, 10rem, 31svh);
 		aspect-ratio: 1;
-		margin: 0 auto var(--space-4);
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius);
 		box-shadow: var(--shadow-art);
 	}
+	.standalone .cover {
+		width: min(60%, 31svh, 13rem);
+		margin-inline: auto;
+		border-radius: var(--radius-lg);
+	}
+	.player-copy { max-inline-size: 36rem; }
+	.standalone .player-copy { max-inline-size: none; }
 	.track-heading h2 {
 		font-size: clamp(var(--text-h2), 4vw, 2rem);
 		letter-spacing: -0.025em;
@@ -371,11 +373,9 @@
 	.controls { display: flex; gap: var(--control-gap); flex-wrap: wrap; align-items: center; margin-block-start: var(--space-4); }
 	.listen { min-inline-size: min(9rem, 100%); overflow-wrap: anywhere; }
 	.icon-button { flex: 0 0 var(--control); padding-inline: 0; }
-	.icon-button[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); }
+	.icon-button[aria-pressed='true'] { color: var(--accent); }
 	.detail { margin: var(--space-2) 0 0; }
 	.detail:empty { margin: 0; }
-	.share-copy { display: grid; gap: var(--space-1); margin-block-start: var(--space-2); }
-	.share-copy input { width: 100%; }
 	.schedule { min-width: 0; }
 	.schedule > section + section { margin-block-start: var(--space-5); padding-block-start: var(--space-5); border-block-start: 1px solid var(--line); }
 	.schedule h2, .empty h2 { font-size: var(--text-h2); }
@@ -415,30 +415,27 @@
 	.vote[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); }
 
 	@media (min-width: 480px) and (width < 600px) and (orientation: landscape) {
-		.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; gap: var(--space-4); }
-		.cover { width: min(100%, 50svh); margin: 0; }
+		.stage { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
+		.cover, .standalone .cover { width: min(100%, 50svh); }
 	}
 
 	@media (min-width: 600px) {
-		.stage { max-width: 34rem; width: 100%; margin-inline: auto; }
-		.cover { width: min(68%, 20rem); }
-		.standalone .stage {
-			max-width: none;
-			display: grid;
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		.stage {
+			grid-template-columns: minmax(0, min(34%, 12.5rem, 42svh)) minmax(0, 1fr);
 			align-items: center;
+			gap: var(--space-6);
+		}
+		.standalone .stage {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			gap: clamp(var(--space-4), 5vw, var(--space-7));
 		}
-		.standalone .cover { width: min(100%, 23rem); margin-block-end: 0; }
+		.cover { width: 100%; }
+		.standalone .cover { width: min(100%, 23rem); }
 	}
 
 	@media (min-width: 1024px) {
-		.station { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--space-7); }
-		.stage { margin: 0; }
-		.cover { width: min(100%, 22rem); margin-inline: 0; margin-block-end: var(--space-5); }
-		.schedule { padding-inline-start: var(--space-5); border-inline-start: 1px solid var(--line); }
-		.standalone .station { grid-template-columns: minmax(0, 1fr); }
-		.standalone .cover { margin-inline: auto; }
-		.standalone .schedule { width: min(100%, 48rem); margin-inline: auto; padding-inline-start: 0; border-inline-start: 0; }
+		.stage { grid-template-columns: minmax(0, min(34%, 15rem, 42svh)) minmax(0, 1fr); }
+		.standalone .cover { width: min(100%, 22rem); }
+		.standalone .schedule { width: min(100%, 48rem); margin-inline: auto; }
 	}
 </style>

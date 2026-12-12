@@ -14,23 +14,19 @@ type ArtworkTrack struct {
 	Eligible  bool
 }
 
-type SharedTrack struct {
-	Title       string
-	ArtistsJSON string
-	ImageJSON   string
-}
-
-// SharedTrack exposes metadata only for playable tracks that have actually aired.
-func (s *Store) SharedTrack(ctx context.Context, trackID string) (SharedTrack, error) {
-	var track SharedTrack
-	err := s.db.QueryRowContext(ctx, `
-		SELECT t.title, t.artists_json, COALESCE(t.image_json, '')
+// AiredTrackSourceID resolves played station tracks for the private library bridge.
+func (s *Store) AiredTrackSourceID(ctx context.Context, trackID, epoch string, nowMS int64) (string, error) {
+	var sourceID string
+	err := s.read.QueryRowContext(ctx, `
+		SELECT t.jellyfin_id
 		FROM tracks t
 		WHERE t.id = ? AND t.catalog_active = 1 AND t.suppressed_at_ms IS NULL
 		  AND EXISTS (SELECT 1 FROM slots s WHERE s.track_id = t.id
-		    AND s.state IN ('playing', 'ended'))`, trackID).
-		Scan(&track.Title, &track.ArtistsJSON, &track.ImageJSON)
-	return track, err
+		    AND ((s.epoch = ? AND s.state = 'playing') OR
+		         (s.state = 'ended' AND s.start_at_ms >= ?)))`,
+		trackID, epoch, nowMS-(24*time.Hour).Milliseconds(),
+	).Scan(&sourceID)
+	return sourceID, err
 }
 
 // ArtworkTrack exposes images only for entries visible in the station's

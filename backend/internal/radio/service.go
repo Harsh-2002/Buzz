@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/affinity"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/artwork"
@@ -37,7 +38,7 @@ type Options struct {
 	AllowHTTP     bool
 	CrossfadePath string
 	PublicOrigin  string
-	Public        bool
+	Public        func() bool
 	ClientAddress func(*http.Request) (netip.Addr, bool)
 }
 
@@ -45,6 +46,7 @@ type Options struct {
 // mounts it on the existing listener after applying its own session gate.
 type Service struct {
 	store   *store.Store
+	epoch   string
 	handler http.Handler
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -148,7 +150,7 @@ func New(opts Options) (_ *Service, resultErr error) {
 		return nil, err
 	}
 	s := &Service{
-		store: st, ctx: ctx, cancel: cancel,
+		store: st, epoch: epoch, ctx: ctx, cancel: cancel,
 		handler: newHandler(&api{
 			store: st, auth: authService, epoch: epoch, publicOrigin: opts.PublicOrigin,
 			clientAddress: opts.ClientAddress, catalogStatus: catalogService.Status, playout: engine,
@@ -168,6 +170,10 @@ func newEpoch() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw[:]), nil
+}
+
+func (s *Service) AiredTrackSourceID(ctx context.Context, trackID string) (string, error) {
+	return s.store.AiredTrackSourceID(ctx, trackID, s.epoch, time.Now().UnixMilli())
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
