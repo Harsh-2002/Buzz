@@ -18,8 +18,8 @@ type RadioVisibility struct {
 	cancel context.CancelFunc
 }
 
-func NewRadioVisibility(ctx context.Context, st *store.Store, initial bool) (*RadioVisibility, error) {
-	public, err := st.InitRadioPublic(ctx, initial)
+func NewRadioVisibility(ctx context.Context, st *store.Store) (*RadioVisibility, error) {
+	public, err := st.InitRadioPublic(ctx)
 	if err != nil {
 		return nil, err
 	}

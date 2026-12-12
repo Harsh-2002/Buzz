@@ -43,8 +43,8 @@ Music library) is a constant or derived.
 | --- | --- | --- |
 | `MUSIC_JELLYFIN_URL` | Yes for a real station | Jellyfin base URL. HTTP or HTTPS, with no credentials, query, or fragment. A path prefix is allowed. Redirects are refused. |
 | `MUSIC_PUBLIC_ORIGIN` | Yes | Exact browser origin used for mutation `Origin` checks and for public Party links. Only scheme and host are accepted. The default derived from a container `MUSIC_ADDR` is not a production origin, so set this explicitly. |
-| `MUSIC_ADDR` | Yes in the container | Listen address as `host:port`. The binary defaults to `127.0.0.1:8090`, which is unreachable from the proxy. The image sets `0.0.0.0:8090`. An empty host (`:8090`) is rejected. |
-| `MUSIC_DATA_DIR` | Yes in the container | Writable data directory. The image sets `/data`. |
+| `MUSIC_ADDR` | Override only | The binary defaults to `127.0.0.1:8090`; the image sets `0.0.0.0:8090`. An empty host (`:8090`) is rejected. |
+| `MUSIC_DATA_DIR` | Override only | The binary defaults to `./data`; the image sets `/data`. |
 | `MUSIC_TRUSTED_PROXIES` | Behind a proxy | Comma-separated IPs or canonical CIDRs of the reverse proxies allowed to supply `X-Forwarded-For`. Leave empty for direct connections. Use the exact proxy addresses where possible; do not trust the entire client network. With an `https` origin and no value the service **starts with a warning**: every client would share one set of rate limits. |
 | `MUSIC_FIXTURES` | Development only | Development fixture upstream. Leave unset in production. |
 | `MUSIC_FIXTURE_SEED` | Development only | Seed path for fixture mode. Requires `MUSIC_FIXTURES=1`; mutually exclusive with `MUSIC_JELLYFIN_URL`. Leave unset in production. |
@@ -53,19 +53,17 @@ Music library) is a constant or derived.
 
 Set `MUSIC_RADIO_ENABLED=1` to enable the station. Jellyfin administrators
 can turn anonymous listening and voting on or off under **Settings → Playback → Public Radio**,
-without a restart. Radio is private by default. `MUSIC_RADIO_PUBLIC` only
-seeds the initial value for existing deployments; the saved setting wins
-thereafter. The station stores its data in `radio/` under
+without a restart. Radio is private by default and this choice is saved in
+`music.db`. The station stores its data in `radio/` under
 `MUSIC_DATA_DIR`, separately from `music.db`.
 
 On a real upstream, set `MUSIC_RADIO_JELLYFIN_API_KEY_FILE` to the path of the
 mounted station credential and `MUSIC_RADIO_JELLYFIN_LIBRARY_ID` to the intended
-station library. `MUSIC_RADIO_JELLYFIN_USER_ID` optionally scopes that catalog
-to a Jellyfin user. `MUSIC_RADIO_JELLYFIN_ALL_AUDIO=1` selects all audio instead
-of a library ID; prefer a dedicated library for public Radio.
-`MUSIC_RADIO_JELLYFIN_ALLOW_HTTP=1` allows a non-HTTPS Jellyfin connection
-where explicitly configured. `MUSIC_RADIO_CROSSFADE_FFMPEG` is an optional
-helper path for crossfade.
+library ID, or explicitly set it to `all` for all audio. Prefer a dedicated
+library for public Radio. `MUSIC_RADIO_JELLYFIN_USER_ID` optionally scopes
+that catalog to a Jellyfin user. Radio uses the same `MUSIC_JELLYFIN_URL` and
+scheme as Buzz. `MUSIC_RADIO_CROSSFADE_FFMPEG` is an optional helper path
+when deploying with FFmpeg.
 
 For a disposable preview, combine `MUSIC_RADIO_ENABLED=1` with
 `MUSIC_FIXTURES=1` and the fixture seed. It requires no real station
@@ -91,26 +89,24 @@ fixed for the same views, nothing is asked of the person signing in, and the
 library's name appears in the app. To make a different library the one in use,
 name it `Music` or reorder the libraries in Jellyfin.
 
-Validation is strict for these seven: a malformed address, origin, proxy list,
-boolean or fixture combination stops startup with a message that names the
-variable and never echoes a credential.
+Malformed addresses, origins, proxy lists, booleans, or incompatible fixture
+settings stop startup with a message that names the relevant variable.
 
 **Removed.** An earlier version read more variables: `MUSIC_JELLYFIN_WEB_URL`,
 `MUSIC_LIBRARY_ID`, `MUSIC_RECO_MODE`, `MUSIC_RECO_EXPLORATION`,
 `MUSIC_RECO_HALF_LIFE_DAYS`, `MUSIC_HISTORY_RETENTION_DAYS`, `MUSIC_PARTY_GUESTS`,
 `MUSIC_PARTY_GUEST_LINK_MINUTES`, `MUSIC_PARTY_MAX_GUESTS` and
-`MUSIC_PARTY_GUEST_AUDIO`. They have no effect. A launch script that still sets
-them keeps working: the service starts, ignores them (even a value that used to
-be invalid), and logs one line naming the variables it ignored (names only,
-never values). Any other unknown `MUSIC_*` variable is reported the same way,
+`MUSIC_PARTY_GUEST_AUDIO`. The current release also retires
+`MUSIC_RADIO_PUBLIC`, `MUSIC_RADIO_JELLYFIN_ALLOW_HTTP`, and
+`MUSIC_RADIO_JELLYFIN_ALL_AUDIO`. If you previously used the last one, set
+`MUSIC_RADIO_JELLYFIN_LIBRARY_ID=all` before upgrading. Buzz ignores removed
+and unknown `MUSIC_*` variables and logs their names, never values,
 except the test and deploy helpers (`MUSIC_E2E_*`, `MUSIC_REQUIRE_*`,
-`MUSIC_CREDIT_*`, `MUSIC_IMAGE`). There are no command-line flags.
+`MUSIC_CREDIT_*`, `MUSIC_IMAGE`). The server rejects command-line arguments.
 
 A production environment looks like this:
 
 ```dotenv
-MUSIC_ADDR=0.0.0.0:8090
-MUSIC_DATA_DIR=/data
 MUSIC_PUBLIC_ORIGIN=https://buzz.example
 MUSIC_JELLYFIN_URL=http://jellyfin:8096
 MUSIC_TRUSTED_PROXIES=192.0.2.0/24
@@ -509,8 +505,6 @@ docker volume create music-check-data
 docker run --rm -d --name music-check \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
-  -e MUSIC_ADDR=0.0.0.0:8090 \
-  -e MUSIC_DATA_DIR=/data \
   -e MUSIC_PUBLIC_ORIGIN=https://music.example \
   -p 127.0.0.1:18090:8090 \
   -v music-check-data:/data \
@@ -623,8 +617,6 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
     environment:
-      MUSIC_ADDR: 0.0.0.0:8090
-      MUSIC_DATA_DIR: /data
       MUSIC_PUBLIC_ORIGIN: https://buzz.example
       MUSIC_JELLYFIN_URL: http://jellyfin:8096
       MUSIC_TRUSTED_PROXIES: ${MUSIC_TRUSTED_PROXIES:?Set the Caddy address on the l3b network}

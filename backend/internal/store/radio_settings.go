@@ -2,9 +2,9 @@ package store
 
 import "context"
 
-// InitRadioPublic applies the startup default only until a setting exists.
-func (s *Store) InitRadioPublic(ctx context.Context, initial bool) (bool, error) {
-	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO radio_settings(id, public) VALUES (1, ?)`, initial); err != nil {
+// InitRadioPublic preserves the saved setting and initializes new stations as private.
+func (s *Store) InitRadioPublic(ctx context.Context) (bool, error) {
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO radio_settings(id, public) VALUES (1, 0)`); err != nil {
 		return false, err
 	}
 	var public bool

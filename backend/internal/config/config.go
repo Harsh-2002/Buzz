@@ -2,9 +2,10 @@
 //
 // All values come from the environment, and only a few are needed:
 // MUSIC_JELLYFIN_URL, MUSIC_PUBLIC_ORIGIN, MUSIC_ADDR, MUSIC_DATA_DIR and
-// MUSIC_TRUSTED_PROXIES, plus the development-only MUSIC_FIXTURES and
-// MUSIC_FIXTURE_SEED. Everything else (limits, timeouts, cache sizes, the
-// recommendation tuning, the Jellyfin web address) is a constant or derived.
+// MUSIC_TRUSTED_PROXIES, plus optional Radio configuration and the
+// development-only MUSIC_FIXTURES and MUSIC_FIXTURE_SEED. Limits, timeouts,
+// cache sizes, recommendation tuning and
+// the Jellyfin web address are fixed or derived.
 // The defaults are intentionally safe: the command binds loopback, writes only
 // under a data directory, and never starts a fixture upstream unless
 // MUSIC_FIXTURES is explicitly enabled.
@@ -63,20 +64,22 @@ var removedVariables = []string{
 	"MUSIC_PARTY_GUEST_LINK_MINUTES",
 	"MUSIC_PARTY_MAX_GUESTS",
 	"MUSIC_PARTY_GUEST_AUDIO",
+	"MUSIC_RADIO_PUBLIC",
+	"MUSIC_RADIO_JELLYFIN_ALL_AUDIO",
+	"MUSIC_RADIO_JELLYFIN_ALLOW_HTTP",
 }
 
 // supportedVariables are the settings the service reads.
 var supportedVariables = []string{
 	"MUSIC_JELLYFIN_URL", "MUSIC_PUBLIC_ORIGIN", "MUSIC_ADDR", "MUSIC_DATA_DIR",
 	"MUSIC_TRUSTED_PROXIES", "MUSIC_FIXTURES", "MUSIC_FIXTURE_SEED",
-	"MUSIC_RADIO_ENABLED", "MUSIC_RADIO_PUBLIC", "MUSIC_RADIO_JELLYFIN_API_KEY_FILE",
-	"MUSIC_RADIO_JELLYFIN_USER_ID", "MUSIC_RADIO_JELLYFIN_LIBRARY_ID", "MUSIC_RADIO_JELLYFIN_ALL_AUDIO",
-	"MUSIC_RADIO_JELLYFIN_ALLOW_HTTP", "MUSIC_RADIO_CROSSFADE_FFMPEG",
+	"MUSIC_RADIO_ENABLED", "MUSIC_RADIO_JELLYFIN_API_KEY_FILE", "MUSIC_RADIO_JELLYFIN_USER_ID",
+	"MUSIC_RADIO_JELLYFIN_LIBRARY_ID", "MUSIC_RADIO_CROSSFADE_FFMPEG",
 }
 
 // harnessPrefixes name variables that belong to test and deploy tooling, not to
 // the service. They are not reported as unknown.
-var harnessPrefixes = []string{"MUSIC_E2E_", "MUSIC_REQUIRE_", "MUSIC_CREDIT_", "MUSIC_IMAGE"}
+var harnessPrefixes = []string{"MUSIC_E2E_", "MUSIC_REQUIRE_", "MUSIC_CREDIT_"}
 
 // Load reads the process environment.
 func Load() (Config, error) {
@@ -161,6 +164,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if cfg.Radio.Enabled && !cfg.Fixtures && cfg.Radio.LibraryID == "" {
+		return Config{}, errors.New("MUSIC_RADIO_JELLYFIN_LIBRARY_ID must name a Jellyfin library or be set to all")
+	}
 
 	cfg.DataDir = filepath.Clean(cfg.DataDir)
 	return cfg, nil
@@ -194,7 +200,7 @@ func unknownVariables(environ []string) []string {
 	var out []string
 	for _, entry := range environ {
 		name, value, _ := strings.Cut(entry, "=")
-		if !strings.HasPrefix(name, "MUSIC_") || value == "" ||
+		if !strings.HasPrefix(name, "MUSIC_") || value == "" || name == "MUSIC_IMAGE" ||
 			slices.Contains(supportedVariables, name) || slices.Contains(removedVariables, name) {
 			continue
 		}

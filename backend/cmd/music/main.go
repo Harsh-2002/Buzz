@@ -1,8 +1,4 @@
-// Command music runs the Phase 0 service scaffold.
-//
-// Phase 0 exposes only root liveness and readiness checks. It never starts a
-// fixture upstream unless MUSIC_FIXTURES is explicitly enabled, and it never
-// contacts a Jellyfin server named by a browser.
+// Command music runs the Buzz service.
 package main
 
 import (
@@ -22,13 +18,16 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "music:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
+	if len(args) != 0 {
+		return errors.New("command-line arguments are not supported; see docs/OPERATIONS.md for configuration")
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err

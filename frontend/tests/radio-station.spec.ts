@@ -153,6 +153,7 @@ test('Radio controls and queue reflow on compact screens and with enlarged text'
 
 test('public Radio follows pushed state, plays only after a tap, and pauses locally', async ({ page }) => {
 	const fixture = await wireStation(page);
+	await page.route(`${api}/availability`, (route) => route.fulfill({ json: { enabled: true, public: true } }));
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/radio');
 	await expect(page.getByRole('heading', { level: 1, name: 'Radio' })).toBeVisible();
@@ -350,13 +351,12 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 	await page.waitForURL('/');
 	await page.goto('/settings');
 	const publicRadio = page.getByRole('switch', { name: 'Public Radio', exact: true });
-	await expect(publicRadio).toBeChecked();
-	await publicRadio.click();
 	await expect(publicRadio).not.toBeChecked();
-	const availability = () => page.request.get('/api/v1/radio/availability').then((r) => r.json());
-	await expect.poll(async () => (await availability()).public).toBe(false);
 	await publicRadio.click();
+	const availability = () => page.request.get('/api/v1/radio/availability').then((r) => r.json());
 	await expect.poll(async () => (await availability()).public).toBe(true);
+	await publicRadio.click();
+	await expect.poll(async () => (await availability()).public).toBe(false);
 	await page.goto('/party');
 	await page.getByLabel('Party name').fill('Radio listening test');
 	await page.getByRole('button', { name: 'Start a party', exact: true }).click();

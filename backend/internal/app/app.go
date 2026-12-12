@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Harsh-2002/Buzz/backend/internal/api"
@@ -183,15 +184,20 @@ func NewWithRecs(cfg config.Config, recsCfg recs.Config) (*App, error) {
 			cleanup()
 			return nil, errors.New("MUSIC_RADIO_ENABLED requires a Jellyfin upstream")
 		}
-		visibility, err := api.NewRadioVisibility(context.Background(), st, cfg.Radio.Public)
+		visibility, err := api.NewRadioVisibility(context.Background(), st)
 		if err != nil {
 			cleanup()
 			return nil, fmt.Errorf("load Radio access: %w", err)
 		}
+		libraryID := cfg.Radio.LibraryID
+		allAudio := libraryID == "all"
+		if allAudio {
+			libraryID = ""
+		}
 		stationOpts := radio.Options{
 			DataDir: filepath.Join(cfg.DataDir, "radio"), JellyfinURL: upstreamURL,
-			APIKeyFile: cfg.Radio.APIKeyFile, UserID: cfg.Radio.UserID, LibraryID: cfg.Radio.LibraryID,
-			AllAudio: cfg.Radio.AllAudio, AllowHTTP: cfg.Radio.AllowHTTP, CrossfadePath: cfg.Radio.CrossfadePath,
+			APIKeyFile: cfg.Radio.APIKeyFile, UserID: cfg.Radio.UserID, LibraryID: libraryID,
+			AllAudio: allAudio, AllowHTTP: strings.HasPrefix(upstreamURL, "http://"), CrossfadePath: cfg.Radio.CrossfadePath,
 			PublicOrigin: origin, Public: visibility.Public, ClientAddress: apiServer.RadioClientAddress,
 		}
 		if fakeHandler != nil {
@@ -201,7 +207,6 @@ func NewWithRecs(cfg config.Config, recsCfg recs.Config) (*App, error) {
 				return nil, err
 			}
 			stationOpts.AllAudio = false
-			stationOpts.AllowHTTP = true
 		}
 		station, err = radio.New(stationOpts)
 		if err != nil {

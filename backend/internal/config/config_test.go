@@ -179,17 +179,20 @@ func TestTrustedProxiesRejectInvalidValues(t *testing.T) {
 // keeps working: the variable is ignored, never a failure, and reported once.
 func TestRemovedVariablesAreIgnoredWithANotice(t *testing.T) {
 	values := map[string]string{
-		"MUSIC_JELLYFIN_URL":             "https://jellyfin.example",
-		"MUSIC_JELLYFIN_WEB_URL":         "https://jellyfin.example/web/",
-		"MUSIC_LIBRARY_ID":               "lib-1",
-		"MUSIC_RECO_MODE":                "neural", // would have been invalid
-		"MUSIC_RECO_EXPLORATION":         "9",
-		"MUSIC_RECO_HALF_LIFE_DAYS":      "1",
-		"MUSIC_HISTORY_RETENTION_DAYS":   "forever",
-		"MUSIC_PARTY_GUESTS":             "maybe",
-		"MUSIC_PARTY_GUEST_LINK_MINUTES": "two hours",
-		"MUSIC_PARTY_MAX_GUESTS":         "700",
-		"MUSIC_PARTY_GUEST_AUDIO":        "yes please",
+		"MUSIC_JELLYFIN_URL":              "https://jellyfin.example",
+		"MUSIC_JELLYFIN_WEB_URL":          "https://jellyfin.example/web/",
+		"MUSIC_LIBRARY_ID":                "lib-1",
+		"MUSIC_RECO_MODE":                 "neural", // would have been invalid
+		"MUSIC_RECO_EXPLORATION":          "9",
+		"MUSIC_RECO_HALF_LIFE_DAYS":       "1",
+		"MUSIC_HISTORY_RETENTION_DAYS":    "forever",
+		"MUSIC_PARTY_GUESTS":              "maybe",
+		"MUSIC_PARTY_GUEST_LINK_MINUTES":  "two hours",
+		"MUSIC_PARTY_MAX_GUESTS":          "700",
+		"MUSIC_PARTY_GUEST_AUDIO":         "yes please",
+		"MUSIC_RADIO_PUBLIC":              "legacy",
+		"MUSIC_RADIO_JELLYFIN_ALLOW_HTTP": "legacy",
+		"MUSIC_RADIO_JELLYFIN_ALL_AUDIO":  "legacy",
 	}
 	cfg, err := FromEnv(env(values))
 	if err != nil {
@@ -213,6 +216,23 @@ func TestRemovedVariablesAreIgnoredWithANotice(t *testing.T) {
 	cfg, err = FromEnv(env(map[string]string{"MUSIC_JELLYFIN_URL": "https://jellyfin.example"}))
 	if err != nil || len(cfg.Ignored) != 0 {
 		t.Fatalf("ignored = %v, %v; want none", cfg.Ignored, err)
+	}
+}
+
+func TestRadioRequiresExplicitCatalogScope(t *testing.T) {
+	settings := map[string]string{
+		"MUSIC_RADIO_ENABLED":            "1",
+		"MUSIC_RADIO_JELLYFIN_ALL_AUDIO": "1",
+	}
+	if _, err := FromEnv(env(settings)); err == nil || !strings.Contains(err.Error(), "MUSIC_RADIO_JELLYFIN_LIBRARY_ID") {
+		t.Fatalf("missing explicit station scope = %v", err)
+	}
+	for _, scope := range []string{"all", "library-1"} {
+		settings["MUSIC_RADIO_JELLYFIN_LIBRARY_ID"] = scope
+		cfg, err := FromEnv(env(settings))
+		if err != nil || !cfg.Radio.Enabled || cfg.Radio.LibraryID != scope {
+			t.Fatalf("station scope %q: %+v, %v", scope, cfg.Radio, err)
+		}
 	}
 }
 

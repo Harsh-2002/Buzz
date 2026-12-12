@@ -94,7 +94,7 @@ func expectAvailability(t *testing.T, h *harness, wantEnabled, wantPublic bool) 
 }
 
 func TestRadioDisabled(t *testing.T) {
-	cfg := config.Config{DataDir: t.TempDir(), PublicOrigin: testOrigin, Radio: config.RadioConfig{Public: true}}
+	cfg := config.Config{DataDir: t.TempDir(), PublicOrigin: testOrigin}
 	h := startStation(t, cfg)
 	expectAvailability(t, h, false, false)
 	for _, path := range []string{"/api/v1/radio/state", "/radio/live/epoch/aac.m3u8", "/radio/live/epoch/mp3/key"} {
@@ -111,7 +111,7 @@ func TestRadioDisabled(t *testing.T) {
 func TestRadioPublicSetting(t *testing.T) {
 	cfg := config.Config{
 		DataDir: t.TempDir(), Fixtures: true, FixtureSeed: seedPath(t),
-		PublicOrigin: testOrigin, Radio: config.RadioConfig{Enabled: true, Public: true},
+		PublicOrigin: testOrigin, Radio: config.RadioConfig{Enabled: true},
 	}
 	h := startStation(t, cfg)
 	const path = "/api/v1/radio/settings"
@@ -119,18 +119,22 @@ func TestRadioPublicSetting(t *testing.T) {
 	guestClient := *h.client
 	guestClient.Jar, _ = cookiejar.New(nil)
 	guest.client = &guestClient
-	guest.stationState()
+	expectAvailability(t, &guest, true, false)
 	if resp, _ := guest.do("GET", path, "", nil); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("guest could read administrative settings")
 	}
 	h.login("Demo B", "fixture-usr-b", "radio-settings-member")
-	if resp, _ := h.do("PUT", path, h.csrf, map[string]bool{"public": false}); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := h.do("PUT", path, h.csrf, map[string]bool{"public": true}); resp.StatusCode != http.StatusForbidden {
 		t.Fatal("non-administrator could change public access")
 	}
 	h.login("Demo A", "fixture-usr-a", "radio-settings-owner")
-	if resp, _ := h.do("PUT", path, "", map[string]bool{"public": false}); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := h.do("PUT", path, "", map[string]bool{"public": true}); resp.StatusCode != http.StatusForbidden {
 		t.Fatal("administrator changed access without CSRF")
 	}
+	if resp, body := h.do("PUT", path, h.csrf, map[string]bool{"public": true}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("administrator could not open access: %d %s", resp.StatusCode, body)
+	}
+	guest.stationState()
 	stream, err := guest.client.Get(h.server.URL + "/api/v1/radio/events")
 	if err != nil {
 		t.Fatal(err)
@@ -226,9 +230,13 @@ func TestRadioPrivateBoundaryAndLogout(t *testing.T) {
 func TestRadioSharedPublicProgramAndRestart(t *testing.T) {
 	cfg := config.Config{
 		DataDir: t.TempDir(), Fixtures: true, FixtureSeed: seedPath(t),
-		PublicOrigin: testOrigin, Radio: config.RadioConfig{Enabled: true, Public: true},
+		PublicOrigin: testOrigin, Radio: config.RadioConfig{Enabled: true},
 	}
 	h := startStation(t, cfg)
+	h.login("Demo A", "fixture-usr-a", "radio-member")
+	if resp, body := h.do("PUT", "/api/v1/radio/settings", h.csrf, map[string]bool{"public": true}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("enable public access = %d %s", resp.StatusCode, body)
+	}
 	expectAvailability(t, h, true, true)
 	guest := *h
 	guestClient := *h.client
@@ -238,7 +246,6 @@ func TestRadioSharedPublicProgramAndRestart(t *testing.T) {
 	oldURL, _ := url.Parse(h.server.URL)
 	guestCookies := guest.client.Jar.Cookies(oldURL)
 
-	h.login("Demo A", "fixture-usr-a", "radio-member")
 	memberState := h.stationState()
 	if memberState.Current == nil || memberState.Current.TrackID != state.Current.TrackID || memberState.Epoch != state.Epoch ||
 		memberState.Me.ID == state.Me.ID {
