@@ -475,7 +475,11 @@
 
 		.radio:not(.standalone) .track-heading h2 { font-size: var(--text-h2); }
 		.radio:not(.standalone) .timeline { margin: 0; }
-		.radio:not(.standalone) canvas { height: var(--space-4); }
+		.radio:not(.standalone) canvas {
+			--waveform-bar-width: 0.28;
+			height: var(--space-5);
+			margin-block-end: var(--space-2);
+		}
 
 		.radio:not(.standalone) .controls {
 			grid-column: 2;

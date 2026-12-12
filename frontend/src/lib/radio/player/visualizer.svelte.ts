@@ -31,6 +31,7 @@ export class RadioVisualizer {
 	private levels = new Float32Array(MAX_BARS);
 	private targets = new Float32Array(MAX_BARS);
 	private barCount = 1;
+	private barWidth = 0.55;
 	private lastFrame = 0;
 	private playing = false;
 	private frame = 0;
@@ -182,6 +183,7 @@ export class RadioVisualizer {
 		const scale = Math.min(devicePixelRatio, 2);
 		const width = Math.round(canvas.clientWidth * scale);
 		const height = Math.round(canvas.clientHeight * scale);
+		this.barWidth = Number.parseFloat(getComputedStyle(canvas).getPropertyValue('--waveform-bar-width')) || 0.55;
 		if (canvas.width === width && canvas.height === height) return;
 		canvas.width = width;
 		canvas.height = height;
@@ -260,7 +262,7 @@ export class RadioVisualizer {
 			const level = this.levels[Math.floor(((bar + 0.5) * MAX_BARS) / count)];
 			const extent = step * 0.35 + level * (height - step * 0.35);
 			ctx.globalAlpha = 0.32 + Math.min(1, level * 5) * 0.6;
-			ctx.fillRect(bar * step, (height - extent) / 2, step * 0.55, extent);
+			ctx.fillRect(bar * step, (height - extent) / 2, step * this.barWidth, extent);
 		}
 		ctx.globalAlpha = 1;
 	}
