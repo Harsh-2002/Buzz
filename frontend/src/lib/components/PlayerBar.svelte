@@ -14,8 +14,8 @@
 	import { nextRepeatMode } from '#lib/state/queue-order.ts';
 	import { formatDuration } from '#lib/format.ts';
 	import { partySession } from '#lib/state/party-session.svelte.ts';
-	import { hasStationOutput, radio, stopRadioPlayback, toggleCurrentRadioOutput } from '#lib/radio/index.ts';
-	import { stopStationOutput, toggleStationOutput } from '#lib/radio/device-output.svelte.ts';
+	import { hasStationOutput, radio, toggleCurrentRadioOutput } from '#lib/radio/index.ts';
+	import { toggleStationOutput } from '#lib/radio/device-output.svelte.ts';
 	import RadioArtwork from '#lib/radio/RadioArtwork.svelte';
 
 	// Controller mode: another device is the active player and every control
@@ -254,12 +254,6 @@
 						<Icon name={radioPlaying ? 'pause' : 'play'} size={20} />
 					</button>
 				{/if}
-				{#if listeningToRadio || devices.isStationHere}
-					<button class="icon-button" type="button" aria-label="Stop listening to Radio"
-						onclick={() => partyRadio ? stopRadioPlayback() : void stopStationOutput()}>
-						<Icon name="close" size={18} />
-					</button>
-				{/if}
 				<DevicesButton />
 			</div>
 		</div>
@@ -436,6 +430,10 @@
 {/if}
 
 <style>
+	.player.station-player {
+		grid-template-rows: minmax(0, 1fr);
+	}
+
 	.station-player .inner {
 		grid-template-columns: minmax(0, 1fr) auto;
 	}
@@ -446,7 +444,6 @@
 
 	@media (width < 360px) {
 		.station-player .inner, .station-player .meta { gap: var(--space-2); }
-		.station-player .art { display: none; }
 	}
 
 	.player {
@@ -472,7 +469,7 @@
 	/* Only a real pointer gets the hint; the strip, volume and menu keep the
 	   default cursor and the buttons their own. */
 	@media (hover: hover) and (pointer: fine) {
-		.player:not(.idle) {
+		.player:not(.idle, .station-player) {
 			cursor: pointer;
 		}
 

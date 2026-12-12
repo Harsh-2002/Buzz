@@ -157,6 +157,7 @@ test('public Radio follows pushed state, plays only after a tap, and pauses loca
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/radio');
 	await expect(page.getByRole('heading', { level: 1, name: 'Radio' })).toBeVisible();
+	await expect(page.getByText('On air', { exact: true })).toBeVisible();
 	await expect(page.getByText('7 listeners')).toBeVisible();
 	await expect(page.locator('nav.app-nav')).toHaveCount(0);
 	await expect(page.getByText('Confirmed Track', { exact: true })).toHaveCount(1);
@@ -201,7 +202,7 @@ test('private or disabled Radio shows the appropriate gate', async ({ page }) =>
 	await expect(page.getByRole('link', { name: 'Sign in' })).toHaveCount(0);
 });
 
-test('a Music listener can leave the station and recover their paused song', async ({ page }) => {
+test('a Music listener can return from private Radio using Continue listening', async ({ page }) => {
 	const fixture = await wireStation(page);
 	await page.route(`${api}/tracks/current/library-track`, async (route) => {
 		const detail = await page.request.get('/api/v1/tracks/trk-101');
@@ -236,7 +237,10 @@ test('a Music listener can leave the station and recover their paused song', asy
 	await expect.poll(isPaused).toBe(false);
 
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
-	await expect(page.getByRole('button', { name: 'Listen live' })).toBeVisible();
+	const radioPlay = page.getByRole('button', { name: 'Play Radio' });
+	await expect(radioPlay).toBeVisible();
+	await expect(radioPlay).toHaveText('');
+	await expect(page.locator('.station-status')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Share Radio' })).toHaveCount(0);
 	const radioTrack = page.getByRole('region', { name: 'Current Track' });
 	for (const [next, label] of [[true, 'Add to Liked Songs'], [false, 'Remove from Liked Songs']] as const) {
@@ -253,14 +257,25 @@ test('a Music listener can leave the station and recover their paused song', asy
 	expect(fixture.negotiations()).toBe(0);
 	expect(await isPaused()).toBe(false);
 
-	await page.getByRole('button', { name: 'Listen live' }).click();
+	await radioPlay.click();
 	await expect.poll(() => fixture.presence.includes(true)).toBe(true);
-	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home', exact: true }).click();
 	const station = page.getByRole('region', { name: 'Radio player' });
 	await expect(station).toContainText('Current Track');
-	await station.getByRole('button', { name: 'Stop listening to Radio' }).click();
+	await expect(page.getByRole('button', { name: /Stop listening/ })).toHaveCount(0);
+	for (const width of [320, 390, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect.poll(() => station.evaluate((bar) => {
+			const bounds = bar.getBoundingClientRect();
+			return [...bar.querySelectorAll('.title, .play')].map((control) => {
+				const rect = control.getBoundingClientRect();
+				return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+			});
+		}), { message: `Radio player contents fit at ${width}px` }).toEqual([true, true]);
+	}
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home', exact: true }).click();
+	await page.getByRole('button', { name: 'Resume Glass Meridian' }).click();
 	await expect(personal.locator('.title')).toHaveText('Glass Meridian');
-	await expect.poll(isPaused).toBe(true);
+	await expect.poll(isPaused).toBe(false);
 	await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe('Glass Meridian');
 });
 
@@ -280,7 +295,7 @@ test('Play on waits for a live target and transfers a paused station without sta
 			await tab.getByRole('button', { name: 'Sign in' }).click();
 			await tab.waitForURL('/');
 			await tab.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
-			await expect(tab.getByRole('button', { name: 'Listen live' })).toBeVisible();
+			await expect(tab.getByRole('button', { name: 'Play Radio' })).toBeVisible();
 		}
 		const snapshot = async (tab: Page) => {
 			const id = await tab.evaluate(() => sessionStorage.getItem('music.clientId') ?? '');
@@ -306,7 +321,7 @@ test('Play on waits for a live target and transfers a paused station without sta
 			await row.click();
 		};
 
-		await page.getByRole('button', { name: 'Listen live' }).click();
+		await page.getByRole('button', { name: 'Play Radio' }).click();
 		await expect.poll(() => station.presence.at(-1)).toBe(true);
 		await expect.poll(async () => (await snapshot(page)).station?.playing).toBe(true);
 		await target.evaluate(() => {

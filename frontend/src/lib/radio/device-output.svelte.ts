@@ -63,8 +63,3 @@ export async function toggleStationOutput(): Promise<boolean> {
 	if (!devices.isStationHere && !(await devices.selectStation())) return false;
 	return toggleRadioPlayback();
 }
-
-export async function stopStationOutput(): Promise<void> {
-	stopStationPlayback();
-	if (devices.isStationHere) await devices.claim({ mode: 'adopt' });
-}

@@ -4,11 +4,12 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import { formatDuration } from '#lib/format.ts';
 	import { radio, retainRadio } from '#lib/radio/index.ts';
-	import { stopStationOutput, toggleStationOutput } from '#lib/radio/device-output.svelte.ts';
+	import { toggleStationOutput } from '#lib/radio/device-output.svelte.ts';
 	import { devices } from '#lib/devices/store.svelte.ts';
 	import { favorites } from '#lib/state/favorites.svelte.ts';
 	import { player as musicPlayer } from '#lib/state/player.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
+	import { stationAvailability } from '#lib/state/station-availability.svelte.ts';
 	import RadioArtwork from '#lib/radio/RadioArtwork.svelte';
 	import { RadioVisualizer } from '#lib/radio/player/visualizer.svelte.ts';
 
@@ -20,6 +21,7 @@
 	let playbackNotice = $state('');
 	let expanded = $state(false);
 	let standalone = $derived(!session.signedIn);
+	let publicRadio = $derived(stationAvailability.public);
 	let partyOwnsAudio = $derived(musicPlayer.leaseMode === 'party');
 	let slot = $derived(radio.listeningSlot);
 	let track = $derived(slot?.track ?? null);
@@ -56,7 +58,7 @@
 		if (player.status === 'blocked') return 'Tap to listen';
 		if (player.status === 'error' || player.status === 'unsupported') return 'Retry audio';
 		if (player.status === 'paused') return 'Resume';
-		return 'Listen live';
+		return publicRadio ? 'Listen live' : 'Play Radio';
 	});
 	let stationLabel = $derived(station?.status === 'on_air' ? 'On air'
 		: station?.status === 'degraded' ? 'Interrupted' : station?.status === 'bed' ? 'Between tracks' : 'Starting up');
@@ -118,7 +120,7 @@
 <div class="radio" class:standalone>
 	<header class="page-header station-heading">
 		<h1 class="page-header__title">Radio</h1>
-		{#if station}
+		{#if publicRadio && station}
 			<div class="page-header__meta station-status">
 				<span class="signal" class:on-air={station.status === 'on_air'}>{stationLabel}</span>
 				<span>{station.listeners} {station.listeners === 1 ? 'listener' : 'listeners'}</span>
@@ -150,7 +152,7 @@
 					<div class="track-heading" dir="auto">
 						<h2 id="radio-track">{track?.title ?? 'Waiting for a song'}</h2>
 						<p class="artist">
-							{track?.artist || (track ? 'Unknown artist' : 'Listen live when the next song starts.')}
+							{track?.artist || (track ? 'Unknown artist' : 'Playback is available when the next song starts.')}
 							{#if track?.album}<span> · {track.album}</span>{/if}
 						</p>
 					</div>
@@ -169,10 +171,11 @@
 						</div>
 					{/if}
 					<div class="controls">
-						<button type="button" class="button button--primary listen"
+						<button type="button" class="button button--primary play-radio" class:compact={!publicRadio}
+							aria-label={playbackLabel}
 							disabled={!radio.snapshot.current || partyOwnsAudio} onclick={togglePlay}>
-							<Icon name={joining ? 'close' : player.playing ? 'pause' : 'play'} size={20} />
-							{playbackLabel}
+							<Icon name={joining || player.playing ? 'pause' : 'play'} size={20} />
+							{#if publicRadio}{playbackLabel}{/if}
 						</button>
 						{#if libraryTrack}
 							{@const favorite = libraryTrack}
@@ -181,12 +184,6 @@
 								disabled={favorites.isPending(favorite.id)}
 								onclick={() => favorites.setTrack(favorite)}>
 								<Icon name="heart" size={18} filled={liked} />
-							</button>
-						{/if}
-						{#if player.audioElement && !partyOwnsAudio && !joining}
-							<button type="button" class="icon-button" class:button={standalone} class:button--secondary={standalone}
-								aria-label="Stop listening" title="Stop listening" onclick={stopStationOutput}>
-								<Icon name="close" size={18} />
 							</button>
 						{/if}
 					</div>
@@ -277,7 +274,7 @@
 <style>
 	.radio { max-width: 70rem; }
 	.standalone { margin-inline: auto; }
-	.standalone .station-heading, .section-heading {
+	.station-heading, .section-heading {
 		display: flex;
 		align-items: baseline;
 		flex-wrap: wrap;
@@ -350,7 +347,7 @@
 		margin-inline: auto;
 		border-radius: var(--radius-lg);
 	}
-	.player-copy { max-inline-size: 36rem; }
+	.player-copy { max-inline-size: 36rem; text-align: start; }
 	.standalone .player-copy { max-inline-size: none; }
 	.track-heading h2 {
 		font-size: clamp(var(--text-h2), 4vw, 2rem);
@@ -371,7 +368,8 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.controls { display: flex; gap: var(--control-gap); flex-wrap: wrap; align-items: center; margin-block-start: var(--space-4); }
-	.listen { min-inline-size: min(9rem, 100%); overflow-wrap: anywhere; }
+	.play-radio { min-inline-size: min(9rem, 100%); overflow-wrap: anywhere; }
+	.play-radio.compact { inline-size: var(--control); min-inline-size: var(--control); padding: 0; }
 	.icon-button { flex: 0 0 var(--control); padding-inline: 0; }
 	.icon-button[aria-pressed='true'] { color: var(--accent); }
 	.detail { margin: var(--space-2) 0 0; }

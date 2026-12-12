@@ -11,6 +11,7 @@ import { preloadArt, resolveMediaArtwork } from '#lib/art/cache.ts';
 import { detectAudioFormats } from '#lib/audio/formats.ts';
 import { downloads } from '#lib/downloads/manager.svelte.ts';
 import { broadcast } from '#lib/state/broadcast.ts';
+import { stopStationPlayback } from '#lib/radio/index.ts';
 import { network } from '#lib/state/network.svelte.ts';
 import {
 	canAdvanceQueue,
@@ -1444,7 +1445,6 @@ class PlayerStore {
 		positionMs = 0,
 		context?: PlayContext
 	): Promise<void> {
-		if (this.leaseOwner) return;
 		const items = tracks.map((track) => queueItemFromTrack(track, source));
 		const album = source === 'album' ? tracks[0]?.album : null;
 		const inferred =
@@ -1466,7 +1466,9 @@ class PlayerStore {
 		positionMs = 0,
 		context?: PlayContext
 	): Promise<void> {
-		if (this.leaseOwner || items.length === 0) return;
+		if (items.length === 0) return;
+		stopStationPlayback();
+		if (this.leaseOwner) return;
 		if (!(await this.ensureDevicePlayer('replace', { items, startIndex, context, positionMs }))) return;
 		if (this.leaseOwner) return;
 		this.cancelPendingStart();
@@ -1673,7 +1675,6 @@ class PlayerStore {
 	}
 
 	async playTrack(track: Track, source: TrackSource = 'queue', positionMs = 0): Promise<void> {
-		if (this.leaseOwner) return;
 		const context =
 			source === 'album' && track.album
 				? {
@@ -1687,7 +1688,7 @@ class PlayerStore {
 	}
 
 	async playDownloadedAlbum(albumId: string, startTrackId?: string): Promise<void> {
-		if (this.leaseOwner) return;
+		if (this.leaseMode === 'party') return;
 		const album = downloads.album(albumId);
 		if (!album) {
 			this.notice = 'This album is not downloaded.';
@@ -1774,7 +1775,7 @@ class PlayerStore {
 	}
 
 	async playDownloadedTrack(trackId: string): Promise<void> {
-		if (this.leaseOwner) return;
+		if (this.leaseMode === 'party') return;
 		const direct = downloads.trackDownload(trackId);
 		if (direct) {
 			const record = downloads.recordForRendition(direct.renditionId);
@@ -1957,7 +1958,9 @@ class PlayerStore {
 	}
 
 	async toggle(): Promise<void> {
-		if (this.leaseOwner || !this.audio || !this.current) return;
+		if (!this.audio || !this.current) return;
+		stopStationPlayback();
+		if (this.leaseOwner) return;
 		if (this.playing) {
 			this.pause();
 		} else {
