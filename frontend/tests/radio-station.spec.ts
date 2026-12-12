@@ -203,7 +203,18 @@ test('private or disabled Radio shows the appropriate gate', async ({ page }) =>
 });
 
 test('a Music listener can return from private Radio using Continue listening', async ({ page }) => {
-	const fixture = await wireStation(page);
+	const state = stationState();
+	const current = state.current;
+	if (!current) throw new Error('Missing current station track');
+	state.recent = [{
+		...current,
+		id: 'previous',
+		state: 'ended',
+		track: { ...current.track, title: 'Previous Track' },
+		startAtMs: current.startAtMs - current.track.durationMs,
+		endAtMs: current.startAtMs
+	}];
+	const fixture = await wireStation(page, state);
 	await page.route(`${api}/tracks/current/library-track`, async (route) => {
 		const detail = await page.request.get('/api/v1/tracks/trk-101');
 		const { id, favorite } = await detail.json();
@@ -260,9 +271,13 @@ test('a Music listener can return from private Radio using Continue listening', 
 		const trackBox = await radioTrack.boundingBox();
 		const queueBox = await radioQueue.boundingBox();
 		const historyBox = await radioHistory.boundingBox();
-		return !!trackBox && !!queueBox && !!historyBox
-			&& historyBox.x >= queueBox.x + queueBox.width
-			&& Math.abs(trackBox.x + trackBox.width - historyBox.x - historyBox.width) <= 1;
+		const progress = await radioTrack.getByRole('progressbar').boundingBox();
+		const play = await radioPlay.boundingBox();
+		return !!trackBox && !!queueBox && !!historyBox && !!progress && !!play
+			&& historyBox.y >= queueBox.y + queueBox.height
+			&& Math.abs(historyBox.x - queueBox.x) <= 1
+			&& Math.abs(historyBox.width - trackBox.width) <= 1
+			&& play.x >= progress.x + progress.width;
 	}).toBe(true);
 	for (const [next, label] of [[true, 'Add to Liked Songs'], [false, 'Remove from Liked Songs']] as const) {
 		const detail = await page.request.get('/api/v1/tracks/trk-101');

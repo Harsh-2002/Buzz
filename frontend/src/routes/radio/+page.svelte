@@ -201,7 +201,7 @@
 
 			<div class="schedule">
 				<div class="upcoming">
-					<section aria-labelledby="radio-next">
+					<section class="next" aria-labelledby="radio-next">
 						<h2 id="radio-next">Next</h2>
 						{#if next}
 							<div class="entry">
@@ -252,9 +252,9 @@
 						<p class="detail" role="status">{radio.notice}</p>
 					</section>
 				</div>
-				<section aria-labelledby="radio-recent" class:history-empty={!recent.length}>
-					<h2 id="radio-recent">Recently played</h2>
-					{#if recent.length}
+				{#if recent.length}
+					<section aria-labelledby="radio-recent">
+						<h2 id="radio-recent">Recently played</h2>
 						<ol class="queue">
 							{#each recent as item (item.id)}
 								<li class="entry">
@@ -266,10 +266,8 @@
 								</li>
 							{/each}
 						</ol>
-					{:else}
-						<p class="muted">No tracks played yet.</p>
-					{/if}
-				</section>
+					</section>
+				{/if}
 			</div>
 		</div>
 	{/if}
@@ -385,7 +383,6 @@
 		padding-block-start: var(--space-5);
 		border-block-start: 1px solid var(--line);
 	}
-	.history-empty { display: none; }
 	.schedule h2, .empty h2 { font-size: var(--text-h2); }
 	.schedule .muted { margin-block-start: var(--space-2); }
 	.upcoming > section > .entry { margin-block-start: var(--space-2); }
@@ -449,29 +446,64 @@
 	}
 
 	@container (min-width: 62rem) {
+		.radio:not(.standalone) .station-heading,
 		.radio:not(.standalone) .station {
+			max-inline-size: 57rem;
+			margin-inline: auto;
+		}
+
+		.radio:not(.standalone) .station { gap: var(--space-4); }
+
+		.radio:not(.standalone) .stage {
+			grid-template-columns: calc(2 * var(--control)) minmax(0, 1fr);
+			gap: var(--space-4);
+			padding: var(--card-pad);
+			border: 0;
+			border-radius: var(--radius);
+			background: var(--surface);
+		}
+
+		.radio:not(.standalone) .cover { box-shadow: none; }
+
+		.radio:not(.standalone) .player-copy {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			align-items: center;
+			gap: var(--space-1) var(--space-4);
 			max-inline-size: none;
 		}
 
-		.radio:not(.standalone) .stage {
-			grid-template-columns: minmax(0, min(20%, 12rem, 32svh)) minmax(0, 1fr);
-			padding-block-end: var(--space-5);
+		.radio:not(.standalone) .track-heading h2 { font-size: var(--text-h2); }
+		.radio:not(.standalone) .timeline { margin: 0; }
+		.radio:not(.standalone) canvas { height: var(--space-4); }
+
+		.radio:not(.standalone) .controls {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+			margin: 0;
 		}
 
-		.radio:not(.standalone) .player-copy { max-inline-size: none; }
+		.radio:not(.standalone) .connection {
+			grid-column: 1 / -1;
+			margin: 0;
+		}
 
-		.radio:not(.standalone) .schedule {
+		.radio:not(.standalone) .next {
 			display: grid;
-			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-			align-items: start;
-			column-gap: var(--section-gap);
+			grid-template-columns: 4rem minmax(0, 1fr);
+			align-items: center;
+			gap: var(--space-4);
+			min-block-size: var(--row);
+			padding-inline: var(--card-pad);
 		}
 
+		.radio:not(.standalone) .next .entry,
+		.radio:not(.standalone) .next .muted { margin: 0; }
+
+		.radio:not(.standalone) .upcoming > section + section,
 		.radio:not(.standalone) .schedule > section {
-			display: block;
-			margin-block-start: 0;
-			padding-block-start: 0;
-			border-block-start: 0;
+			margin-block-start: var(--space-2);
+			padding-block-start: var(--space-4);
 		}
 	}
 </style>
