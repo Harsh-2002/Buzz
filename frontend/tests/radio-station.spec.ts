@@ -206,6 +206,7 @@ test('a Music listener can return from private Radio using Continue listening', 
 	const state = stationState();
 	const current = state.current;
 	if (!current) throw new Error('Missing current station track');
+	current.track.album = 'Live at the Observatory: The complete anniversary recordings with the Station Orchestra and special guests';
 	state.recent = [{
 		...current,
 		id: 'previous',
@@ -293,8 +294,24 @@ test('a Music listener can return from private Radio using Continue listening', 
 	expect(fixture.negotiations()).toBe(0);
 	expect(await isPaused()).toBe(false);
 
+	const credits = radioTrack.locator('.credits');
+	const creditsText = credits.locator('.credits-text');
+	await expect(credits).toHaveCSS('white-space', 'nowrap');
+	await expect(creditsText).toHaveCSS('animation-name', 'none');
 	await radioPlay.click();
 	await expect.poll(() => fixture.presence.includes(true)).toBe(true);
+	const radioPause = radioTrack.getByRole('button', { name: 'Pause', exact: true });
+	await expect(radioPause).toBeVisible();
+	await expect(creditsText).toHaveCSS('animation-name', 'none');
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	await expect(creditsText).toHaveCSS('animation-name', /credits-scroll$/);
+	await expect.poll(() => creditsText.evaluate((text) =>
+		new DOMMatrixReadOnly(getComputedStyle(text).transform).m41
+	)).toBeLessThan(-1);
+	await radioPause.click();
+	await expect(creditsText).toHaveCSS('animation-name', 'none');
+	await radioTrack.getByRole('button', { name: 'Resume', exact: true }).click();
+	await expect(creditsText).toHaveCSS('animation-name', /credits-scroll$/);
 	const station = page.getByRole('region', { name: 'Radio player' });
 	await expect(station).toContainText('Current Track');
 	await expect(page.getByRole('button', { name: /Stop listening/ })).toHaveCount(0);

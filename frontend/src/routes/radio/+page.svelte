@@ -17,6 +17,9 @@
 	const visualizer = new RadioVisualizer();
 	type LibraryFavorite = { id: string; favorite: boolean };
 	let waveform = $state<HTMLCanvasElement>();
+	let creditsFrame = $state<HTMLParagraphElement>();
+	let creditsText = $state<HTMLSpanElement>();
+	let creditsOverflow = $state(0);
 	let resolvedFavorite = $state<{ stationID: string; accountKey: string; track: LibraryFavorite } | null>(null);
 	let playbackNotice = $state('');
 	let expanded = $state(false);
@@ -51,6 +54,7 @@
 		: 0);
 	let percent = $derived(duration > 0 ? (position / duration) * 100 : 0);
 	let joining = $derived(['negotiating', 'loading', 'buffering', 'reconnecting'].includes(player.status));
+	let playingHere = $derived(player.playing && player.status === 'playing');
 	let playbackLabel = $derived.by(() => {
 		if (devices.stationNeedsGesture) return 'Tap to listen';
 		if (player.playing) return 'Pause';
@@ -79,9 +83,22 @@
 
 	$effect(() => {
 		const audio = player.audioElement;
-		const active = player.playing && player.status === 'playing';
-		if (audio && waveform && active) visualizer.activate(audio);
-		visualizer.setPlaying(active);
+		if (audio && waveform && playingHere) visualizer.activate(audio);
+		visualizer.setPlaying(playingHere);
+	});
+
+	$effect(() => {
+		const frame = creditsFrame;
+		const text = creditsText;
+		if (!frame || !text) return;
+		const measure = () => {
+			creditsOverflow = Math.max(0, text.offsetWidth - frame.clientWidth);
+		};
+		const observer = new ResizeObserver(measure);
+		observer.observe(frame);
+		observer.observe(text);
+		measure();
+		return () => observer.disconnect();
 	});
 
 	$effect(() => {
@@ -151,10 +168,21 @@
 				<div class="player-copy">
 					<div class="track-heading" dir="auto">
 						<h2 id="radio-track">{track?.title ?? 'Waiting for a song'}</h2>
-						<p class="artist">
-							{track?.artist || (track ? 'Unknown artist' : 'Playback is available when the next song starts.')}
-							{#if track?.album}<span> · {track.album}</span>{/if}
-						</p>
+						{#if track && !standalone}
+							<p class="artist credits" dir="auto" bind:this={creditsFrame}
+								title={(track.artist || 'Unknown artist') + (track.album ? ` · ${track.album}` : '')}
+								style:--credits-distance={`${creditsOverflow}px`}
+								style:--credits-duration={`${2 + creditsOverflow / 30}s`}>
+								<span class="credits-text" class:scrolling={playingHere && creditsOverflow > 1} bind:this={creditsText}>
+									{track.artist || 'Unknown artist'}{#if track.album}<span class="album"> · {track.album}</span>{/if}
+								</span>
+							</p>
+						{:else}
+							<p class="artist">
+								{track?.artist || (track ? 'Unknown artist' : 'Playback is available when the next song starts.')}
+								{#if track?.album}<span class="album"> · {track.album}</span>{/if}
+							</p>
+						{/if}
 					</div>
 					{#if track && duration > 0}
 						<div class="timeline">
@@ -359,7 +387,23 @@
 		overflow-wrap: anywhere;
 	}
 	.artist { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
-	.artist > span { color: var(--muted); }
+	.album { color: var(--muted); }
+	.credits {
+		overflow: hidden;
+		white-space: nowrap;
+	}
+	.credits-text { display: inline-block; }
+	@media (prefers-reduced-motion: no-preference) {
+		.credits-text.scrolling {
+			--credits-shift: calc(-1 * var(--credits-distance));
+			animation: credits-scroll var(--credits-duration) linear infinite alternate;
+		}
+		.credits-text.scrolling:dir(rtl) { --credits-shift: var(--credits-distance); }
+	}
+	@keyframes credits-scroll {
+		0%, 12% { transform: translateX(0); }
+		88%, 100% { transform: translateX(var(--credits-shift)); }
+	}
 	.timeline { margin-block: var(--space-3); }
 	canvas { display: block; width: 100%; height: 2rem; color: var(--ink); }
 	.progress { height: 3px; overflow: hidden; border-radius: var(--radius-pill); background: var(--line-strong); }
