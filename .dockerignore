@@ -8,8 +8,6 @@ Makefile
 README.md
 docs
 fixtures
-reports
-research_notes
 
 # Local runtime state and secrets.
 .env

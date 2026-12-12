@@ -273,6 +273,7 @@
 
 <style>
 	.radio { max-width: 70rem; }
+	.radio:not(.standalone) { max-width: none; container-type: inline-size; }
 	.standalone { margin-inline: auto; }
 	.station-heading, .section-heading {
 		display: flex;
@@ -436,5 +437,24 @@
 		.radio:not(.standalone) .station { max-inline-size: calc(51rem + var(--space-6)); }
 		.standalone .cover { width: min(100%, 22rem); }
 		.standalone .schedule { width: min(100%, 48rem); margin-inline: auto; }
+	}
+
+	@container (min-width: 62rem) {
+		.radio:not(.standalone) .station {
+			grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+			align-items: start;
+			max-inline-size: none;
+		}
+
+		.radio:not(.standalone) .stage {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-4);
+			padding-block-end: 0;
+			border-block-end: 0;
+		}
+
+		.radio:not(.standalone) .cover {
+			width: min(100%, 20rem, 40svh);
+		}
 	}
 </style>

@@ -246,6 +246,18 @@ test('a Music listener can return from private Radio using Continue listening', 
 	await expect(page.locator('.station-status')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Share Radio' })).toHaveCount(0);
 	const radioTrack = page.getByRole('region', { name: 'Current Track' });
+	const radioQueue = page.getByRole('region', { name: 'Queue', exact: true });
+	for (const [width, sideBySide] of [[390, false], [1440, true]] as const) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect.poll(async () => {
+			const trackBox = await radioTrack.boundingBox();
+			const queueBox = await radioQueue.boundingBox();
+			if (!trackBox || !queueBox) return false;
+			return sideBySide
+				? queueBox.x >= trackBox.x + trackBox.width
+				: queueBox.y >= trackBox.y + trackBox.height;
+		}).toBe(true);
+	}
 	for (const [next, label] of [[true, 'Add to Liked Songs'], [false, 'Remove from Liked Songs']] as const) {
 		const detail = await page.request.get('/api/v1/tracks/trk-101');
 		if ((await detail.json()).favorite !== next) {

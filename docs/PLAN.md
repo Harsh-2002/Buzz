@@ -72,7 +72,7 @@ substitute `/Persons` IDs or a second normalization rule.
 
 **Scope**
 
-Ranking detail: [recommendations.md](<../research_notes/Personal Jellyfin music player/recommendations.md>)
+Ranking detail: [recommendations.md](research/recommendations.md)
 elaborates this plan; `docs/ARCHITECTURE.md` and `docs/API.md` win on conflict.
 
 - Password login, then Quick Connect. Login returns success only; the client

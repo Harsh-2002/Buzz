@@ -487,7 +487,7 @@ The listing should contain the Distroless runtime, `/music`, and an empty
 
 ```sh
 if docker export music-image-check | tar -tf - |
-  grep -Eq '(^|/)(fixtures|reports|research_notes|docs)/|(^|/)(music\.db|secret\.key|token\.key)$'; then
+  grep -Eq '(^|/)(fixtures|docs)/|(^|/)(music\.db|secret\.key|token\.key)$'; then
   echo "unexpected file in the Music image" >&2
   exit 1
 fi

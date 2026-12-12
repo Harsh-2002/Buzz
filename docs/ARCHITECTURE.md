@@ -613,7 +613,7 @@ Ranking runs in Go so it is testable, consistent across devices, and available
 to the Home, similar, and queue-continuation surfaces from one implementation.
 It uses only the local catalog projection, Jellyfin favorites, and the app's
 listening history. Detailed rationale and evaluation notes:
-[recommendations.md](<../research_notes/Personal Jellyfin music player/recommendations.md>).
+[recommendations.md](research/recommendations.md).
 That note is research; this architecture and `docs/API.md` remain the contract.
 
 When the current track is the seed for **Play similar**, the player replaces
