@@ -239,6 +239,7 @@
 		display: none;
 		height: 100%;
 		min-height: 0;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto minmax(var(--control), auto) minmax(0, 1fr);
 		background: var(--bg);
 	}

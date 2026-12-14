@@ -435,6 +435,20 @@ test('Related fetches tracks lazily, adds to the queue and Play all keeps the cu
 	await page.waitForTimeout(300);
 	await page.getByRole('button', { name: /^Play Cinder Path/ }).click();
 	await expect(page.locator('.player .title')).toHaveText('Cinder Path');
+	await expect(page.locator('.np-context .context-title')).toContainText('Similar to');
+	await expect(page.locator('.related-list li').first()).toBeVisible();
+
+	for (const width of [1024, 1280, 1440]) {
+		await page.setViewportSize({ width, height: 900 });
+		await settle(page);
+		const panel = box(await page.locator('.np-panel').boundingBox());
+		for (const control of ['.save', '.play-all', '.related-list .add']) {
+			const bounds = box(await page.locator('.np-panel').locator(control).first().boundingBox());
+			expect(bounds.x, `${control} left edge at ${width}px`).toBeGreaterThanOrEqual(panel.x);
+			expect(bounds.x + bounds.width, `${control} right edge at ${width}px`)
+				.toBeLessThanOrEqual(panel.x + panel.width);
+		}
+	}
 });
 
 test('Related shows the honest empty state', async ({ page }) => {
