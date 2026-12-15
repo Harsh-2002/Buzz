@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,6 +27,9 @@ func main() {
 
 func run(args []string) error {
 	if len(args) != 0 {
+		if len(args) == 1 && args[0] == "healthcheck" {
+			return checkReadiness()
+		}
 		return errors.New("command-line arguments are not supported; see docs/OPERATIONS.md for configuration")
 	}
 	cfg, err := config.Load()
@@ -86,4 +90,37 @@ func run(args []string) error {
 		}
 		return err
 	}
+}
+
+func checkReadiness() error {
+	addr := strings.TrimSpace(os.Getenv("MUSIC_ADDR"))
+	if addr == "" {
+		addr = "127.0.0.1:8090"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("invalid MUSIC_ADDR for readiness check")
+	}
+	switch host {
+	case "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	client := &http.Client{
+		Timeout:   3 * time.Second,
+		Transport: &http.Transport{},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/readyz")
+	if err != nil {
+		return fmt.Errorf("readiness check: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("readiness check returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }

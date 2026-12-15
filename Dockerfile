@@ -46,4 +46,6 @@ USER nonroot:nonroot
 EXPOSE 8090
 VOLUME ["/data"]
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/music", "healthcheck"]
 ENTRYPOINT ["/music"]
