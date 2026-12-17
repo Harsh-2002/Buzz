@@ -439,6 +439,34 @@ func (s *Store) migrate(ctx context.Context) error {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			public INTEGER NOT NULL CHECK (public IN (0, 1))
 		)`,
+		// Additive: external OIDC relying-party configuration and explicit
+		// Jellyfin account links. Secrets/tokens are encrypted with token.key.
+		`CREATE TABLE IF NOT EXISTS oidc_settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+			provider_name TEXT NOT NULL DEFAULT 'SSO',
+			issuer_url TEXT NOT NULL DEFAULT '',
+			client_id TEXT NOT NULL DEFAULT '',
+			client_secret_blob BLOB,
+			scopes TEXT NOT NULL DEFAULT 'openid profile email groups',
+			allowed_emails TEXT NOT NULL DEFAULT '[]',
+			allowed_groups TEXT NOT NULL DEFAULT '[]',
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS oidc_links (
+			issuer TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			server_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			user_name TEXT NOT NULL,
+			email TEXT NOT NULL DEFAULT '',
+			link_device_id TEXT NOT NULL,
+			link_token_blob BLOB NOT NULL,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (issuer, subject),
+			UNIQUE (issuer, server_id, user_id)
+		)`,
 		// Additive: remembered Party guest devices. Only the SHA-256 of the
 		// identity cookie is stored, with the chosen display name.
 		`CREATE TABLE IF NOT EXISTS party_guest_identity (

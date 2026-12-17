@@ -18,6 +18,8 @@ next. One Go service ships the installable web app.
   your place in the queue.
 - **Listen together:** Start a Party with a shared queue, or tune into Radio
   and vote. A Jellyfin admin can make Radio public in Settings.
+- **Single sign-on:** Link Pocket ID or another OIDC provider to your Jellyfin
+  account from Settings; local password and Quick Connect stay available.
 
 ## Try it locally
 

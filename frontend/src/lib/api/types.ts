@@ -125,6 +125,44 @@ export interface LibraryRef {
 	albumCount: number;
 }
 
+export interface OidcAvailability {
+	enabled: boolean;
+	providerName: string;
+}
+
+export interface OidcLinkStatus {
+	enabled: boolean;
+	providerName: string;
+	linked: boolean;
+	email: string;
+	linkedAt: string | null;
+}
+
+export interface OidcSettings {
+	enabled: boolean;
+	providerName: string;
+	issuerUrl: string;
+	clientId: string;
+	clientSecretSet: boolean;
+	scopes: string;
+	allowedEmails: string[];
+	allowedGroups: string[];
+	redirectUrl: string;
+	quickConnectEnabled: boolean;
+}
+
+export interface OidcSettingsUpdate {
+	enabled: boolean;
+	providerName: string;
+	issuerUrl: string;
+	clientId: string;
+	scopes: string;
+	allowedEmails: string[];
+	allowedGroups: string[];
+	clientSecret?: string;
+	clearClientSecret?: boolean;
+}
+
 export interface AuthState {
 	jellyfinWebUrl?: string;
 	authenticated: boolean;
@@ -135,6 +173,7 @@ export interface AuthState {
 	server: ServerRef | null;
 	library: LibraryRef | null;
 	quickConnectEnabled: boolean;
+	oidc?: OidcAvailability;
 }
 
 export interface QuickConnectStart {

@@ -178,6 +178,14 @@ func (c *Client) QuickConnectConnect(ctx context.Context, secret string) (*Quick
 	return &result, nil
 }
 
+// QuickConnectAuthorize approves a pending Quick Connect flow as the user
+// identified by the supplied access token. It is how a linked OIDC credential
+// authorizes a fresh per-session Jellyfin device without a password.
+func (c *Client) QuickConnectAuthorize(ctx context.Context, token, deviceID, code, userID string) error {
+	q := url.Values{"code": {code}, "userId": {userID}}
+	return c.doJSON(ctx, http.MethodPost, "/QuickConnect/Authorize", q, token, deviceID, nil, nil)
+}
+
 func (c *Client) AuthenticateWithQuickConnect(ctx context.Context, secret, deviceID string) (*AuthResult, error) {
 	var result AuthResult
 	if err := c.doJSON(ctx, http.MethodPost, "/Users/AuthenticateWithQuickConnect", nil, "", deviceID,

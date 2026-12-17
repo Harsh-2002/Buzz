@@ -52,11 +52,25 @@ type quickConnectStatusResponse struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
+func (s *Server) oidcAuthState(r *http.Request) authOIDC {
+	state := authOIDC{ProviderName: "SSO"}
+	settings, err := s.store.GetOIDCSettings(r.Context())
+	if err != nil {
+		return state
+	}
+	if settings.ProviderName != "" {
+		state.ProviderName = settings.ProviderName
+	}
+	state.Enabled = settings.Enabled && settings.IssuerURL != "" && settings.ClientID != ""
+	return state
+}
+
 func (s *Server) authState(w http.ResponseWriter, r *http.Request) {
 	auth, sessionErr := s.optionalSession(r)
 	if sessionErr != nil {
 		s.clearSessionCookie(w)
 	}
+	oidcState := s.oidcAuthState(r)
 	if auth == nil {
 		var server *authServer
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -77,6 +91,7 @@ func (s *Server) authState(w http.ResponseWriter, r *http.Request) {
 			Server:              server,
 			Library:             nil,
 			QuickConnectEnabled: enabled,
+			OIDC:                oidcState,
 			JellyfinWebURL:      s.jellyfinWebURL,
 		})
 		return
@@ -88,6 +103,7 @@ func (s *Server) authState(w http.ResponseWriter, r *http.Request) {
 		AccountKey:     ptr(store.AccountKey(auth.Session.ServerID, auth.Session.UserID)),
 		ExpiresAt:      ptrTime(auth.Session.ExpiresAt),
 		User:           &authUser{ID: auth.AppUserID, Name: auth.Session.UserName},
+		OIDC:           oidcState,
 		Server: &authServer{
 			ID:      auth.Session.ServerID,
 			Name:    auth.Session.ServerName,
@@ -104,6 +120,7 @@ func (s *Server) authState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	state.OIDC = oidcState
 	if enabled, err := s.jellyfin.QuickConnectEnabled(ctx); err == nil {
 		state.QuickConnectEnabled = enabled
 	}
