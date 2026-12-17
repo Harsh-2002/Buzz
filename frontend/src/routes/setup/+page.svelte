@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError } from '#lib/api/client.ts';
+	import { oidcLoginErrorMessage, oidcProviderLabel, oidcStartUrl } from '#lib/auth/oidc.ts';
 	import AppLogo from '#lib/components/AppLogo.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import type { QuickConnectStart, QuickConnectStatus } from '#lib/api/types.ts';
@@ -25,7 +26,8 @@
 	let signedInHere = $state<string | null>(null);
 	let redirecting = false;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
-
+	let setupFocusTimer: ReturnType<typeof setTimeout> | undefined;
+	let setupFocusCleanup: (() => void) | undefined;
 	let signedIn = $derived(session.signedIn);
 	let setupEl = $state<HTMLElement | undefined>();
 	let h1El = $state<HTMLHeadingElement | undefined>();
@@ -40,6 +42,10 @@
 	let heldHeight = $state<number | null>(null);
 	let jellyfinWebUrl = $derived(session.auth?.jellyfinWebUrl);
 	let quickEnabled = $derived(session.auth?.quickConnectEnabled !== false);
+	let oidc = $derived(session.oidc);
+	let oidcEnabled = $derived(oidc?.enabled === true);
+	let oidcProvider = $derived(oidcProviderLabel(oidc?.providerName));
+	let destination = $derived(page.url.searchParams.get('from') === 'radio' ? '/radio' : '/');
 	// Quick Connect needs a second, already signed-in Jellyfin client, so it is
 	// a quiet secondary action. When the server has it off, the secondary is
 	// only kept for the Jellyfin Web (Pocket ID / SSO) bootstrap path.
@@ -47,6 +53,51 @@
 
 	onMount(() => {
 		ready = true;
+		const code = page.url.searchParams.get('oidc_error');
+		if (code) {
+			error = oidcLoginErrorMessage(code);
+			void focusAlert();
+			// The shell focuses the page heading after a route settles; keep the
+			// callback error as the initial focus target once that has happened.
+			const reclaimAlertFocus = () => {
+				const active = document.activeElement;
+				if (
+					!signedIn &&
+					!busy &&
+					mode === 'password' &&
+					error &&
+					alertEl &&
+					(!active ||
+						active === document.body ||
+						active.tagName === 'H1' ||
+						active.id === 'main-content')
+				) {
+					alertEl.setAttribute('tabindex', '-1');
+					alertEl.focus({ preventScroll: true });
+				}
+			};
+			const onShellFocus = (event: FocusEvent) => {
+				const target = event.target as HTMLElement | null;
+				if (target === alertEl) return;
+				if (
+					target &&
+					(target.tagName === 'H1' ||
+						target.id === 'main-content' ||
+						target === document.body)
+				) {
+					reclaimAlertFocus();
+				}
+			};
+			document.addEventListener('focusin', onShellFocus);
+			setupFocusCleanup = () => document.removeEventListener('focusin', onShellFocus);
+			requestAnimationFrame(() => requestAnimationFrame(reclaimAlertFocus));
+			setupFocusTimer = setTimeout(() => {
+				setupFocusTimer = undefined;
+				reclaimAlertFocus();
+				setupFocusCleanup?.();
+				setupFocusCleanup = undefined;
+			}, 150);
+		}
 	});
 
 	// Before the DOM swaps the form for "Preparing", while it still has the
@@ -55,7 +106,11 @@
 		if (signedIn && heldHeight === null && setupEl) heldHeight = setupEl.offsetHeight;
 	});
 
-	onDestroy(stopPolling);
+	onDestroy(() => {
+		stopPolling();
+		if (setupFocusTimer) clearTimeout(setupFocusTimer);
+		setupFocusCleanup?.();
+	});
 
 	$effect(() => {
 		// Let the local sign-in finish before choosing where to land. A session
@@ -78,6 +133,10 @@
 		if (!alertEl) return;
 		alertEl.setAttribute('tabindex', '-1');
 		alertEl.focus({ preventScroll: true });
+	}
+
+	function startOidc(): void {
+		window.location.assign(oidcStartUrl(destination));
 	}
 
 	async function submitPassword(event: SubmitEvent): Promise<void> {
@@ -270,6 +329,19 @@
 
 	{#if !signedIn}
 		{#if mode === 'password'}
+			{#if oidcEnabled}
+				<div class="oidc">
+					<button
+						class="button button--primary submit"
+						type="button"
+						disabled={!ready}
+						onclick={startOidc}
+					>
+						Sign in with {oidcProvider}
+					</button>
+					<div class="divider" aria-hidden="true"><span>or</span></div>
+				</div>
+			{/if}
 			<form class="form" novalidate onsubmit={submitPassword}>
 				<label class="field">
 					<span>Username</span>
@@ -474,13 +546,19 @@
 
 	.form,
 	.quick,
-	.secondary {
+	.secondary,
+	.oidc {
 		display: grid;
 		gap: var(--space-4);
 	}
 
 	.secondary {
 		gap: var(--space-3);
+	}
+
+	.oidc .button {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.divider {
@@ -623,7 +701,8 @@
 		}
 
 		.form,
-		.quick {
+		.quick,
+		.oidc {
 			gap: var(--space-3);
 		}
 

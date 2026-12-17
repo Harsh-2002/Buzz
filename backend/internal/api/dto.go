@@ -134,6 +134,11 @@ type authLibrary struct {
 	AlbumCount int    `json:"albumCount"`
 }
 
+type authOIDC struct {
+	Enabled      bool   `json:"enabled"`
+	ProviderName string `json:"providerName"`
+}
+
 type authStateDTO struct {
 	Authenticated       bool         `json:"authenticated"`
 	CSRFToken           *string      `json:"csrfToken"`
@@ -143,6 +148,7 @@ type authStateDTO struct {
 	Server              *authServer  `json:"server"`
 	Library             *authLibrary `json:"library"`
 	QuickConnectEnabled bool         `json:"quickConnectEnabled"`
+	OIDC                authOIDC     `json:"oidc"`
 	JellyfinWebURL      string       `json:"jellyfinWebUrl,omitempty"`
 }
 

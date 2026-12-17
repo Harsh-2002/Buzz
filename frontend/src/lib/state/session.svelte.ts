@@ -1,6 +1,7 @@
 import { ApiError, request } from '#lib/api/client.ts';
 import type {
 	AuthState,
+	OidcAvailability,
 	QuickConnectStart,
 	QuickConnectStatus
 } from '#lib/api/types.ts';
@@ -95,6 +96,17 @@ class SessionStore {
 
 	get library(): AuthState['library'] {
 		return this.auth?.library ?? null;
+	}
+
+	get oidc(): OidcAvailability | null {
+		return this.auth?.oidc ?? null;
+	}
+
+	setOidc(oidc: OidcAvailability): void {
+		if (!this.auth) return;
+		// Mutate the nested field so unrelated screen effects keyed on
+		// accountKey/signedIn do not rerun and clear their save feedback.
+		this.auth.oidc = oidc;
 	}
 
 	get canMutate(): boolean {
@@ -205,6 +217,17 @@ class SessionStore {
 			// Local state still has to clear if the upstream session cannot be closed.
 		}
 		this.clearLocal();
+		// Keep signed-out provider availability (OIDC / Quick Connect / Jellyfin
+		// Web) in sync for the login page after an in-app sign-out.
+		try {
+			const state = await request<AuthState>('/auth/state');
+			if (!state.authenticated) {
+				this.auth = state;
+				this.status = 'signed_out';
+			}
+		} catch {
+			// The sign-in page remains usable offline.
+		}
 	}
 
 	markSignedOut(): void {

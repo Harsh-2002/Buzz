@@ -476,7 +476,8 @@ export function createFixtureServer(model, options = {}) {
 					version: '12.4.0'
 				},
 				library: null,
-				quickConnectEnabled: model.quickConnectEnabled !== false
+				quickConnectEnabled: model.quickConnectEnabled !== false,
+				oidc: { enabled: false, providerName: 'SSO' }
 			};
 		}
 		const state = stateFor(model, found.user.id);
@@ -494,7 +495,8 @@ export function createFixtureServer(model, options = {}) {
 				trackCount: counts.trackCount,
 				albumCount: counts.albumCount
 			},
-			quickConnectEnabled: model.quickConnectEnabled !== false
+			quickConnectEnabled: model.quickConnectEnabled !== false,
+			oidc: { enabled: false, providerName: 'SSO' }
 		};
 	}
 
@@ -526,6 +528,48 @@ export function createFixtureServer(model, options = {}) {
 			}
 			writeJson(res, 200, authState(req));
 			return;
+		}
+
+		if (route === '/auth/oidc/start') {
+			ensureMethod(req, ['GET']);
+			res.writeHead(302, { Location: '/setup?oidc_error=oidc_unavailable', 'Cache-Control': 'no-store' });
+			res.end();
+			return;
+		}
+		if (route === '/auth/oidc/callback') {
+			ensureMethod(req, ['GET']);
+			res.writeHead(302, { Location: '/setup?oidc_error=oidc_state', 'Cache-Control': 'no-store' });
+			res.end();
+			return;
+		}
+		if (route === '/auth/oidc/settings') {
+			ensureMethod(req, ['GET', 'PUT']);
+			const session = requireSession(req);
+			if (req.method === 'PUT') {
+				requireOrigin(req);
+				requireCsrf(req, session);
+			}
+			// Fixture accounts do not model Jellyfin administrator status.
+			fail(403, 'forbidden', 'Only Jellyfin administrators can manage single sign-on.');
+		}
+		if (route === '/auth/oidc/link') {
+			ensureMethod(req, ['GET', 'DELETE']);
+			const session = requireSession(req);
+			if (req.method === 'DELETE') {
+				requireOrigin(req);
+				requireCsrf(req, session);
+				writeEmpty(res, 204);
+				return;
+			}
+			writeJson(res, 200, { enabled: false, providerName: 'SSO', linked: false, email: '', linkedAt: null });
+			return;
+		}
+		if (route === '/auth/oidc/link/start') {
+			ensureMethod(req, ['POST']);
+			const session = requireSession(req);
+			requireOrigin(req);
+			requireCsrf(req, session);
+			fail(409, 'oidc_unavailable', 'Single sign-on is not configured.');
 		}
 
 		if (route === '/auth/password') {

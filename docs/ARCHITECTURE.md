@@ -114,6 +114,20 @@ already signed-in Jellyfin client and cannot bootstrap a fresh install.
 - A per-browser device ID is generated with `crypto.randomUUID()` and kept in
   `localStorage` as `music.deviceId`. It is an identifier, not a secret, and is
   sent to this server only (rate limits); Jellyfin never sees it.
+- Profile identity is the Jellyfin user from `/Users/Me`; Buzz creates no local
+  user database and never links accounts by email or name.
+- **External OIDC sign-in** (for example Pocket ID) is an optional second front
+  door administered from **Settings → Sign-in** or the equivalent admin API.
+  A signed-in user explicitly links their Jellyfin account through OIDC. The
+  link stores only an encrypted, dedicated Jellyfin device credential bound to
+  `(issuer, subject, server, user)`. Each OIDC sign-in uses that credential to
+  authorize a fresh Jellyfin Quick Connect device, so every app session keeps
+  its own Jellyfin token and logout only revokes that session. Quick Connect
+  must remain enabled in Jellyfin; unlinking revokes the link credential and
+  its upstream device best effort. Password, Quick Connect, and the existing
+  Jellyfin Web SSO path remain break-glass alternatives. OIDC settings and link
+  tokens live in `music.db`; the client secret and link tokens use the same
+  encrypted store keys as session tokens and belong in every backup.
 - **One Jellyfin device per sign-in.** Jellyfin keeps one access token per
   (user, `DeviceId`) and returns that same token to a second sign-in from the
   same pair, so signing out of one session would revoke every session that

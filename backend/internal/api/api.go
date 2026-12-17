@@ -17,6 +17,7 @@ import (
 	"github.com/Harsh-2002/Buzz/backend/internal/download"
 	"github.com/Harsh-2002/Buzz/backend/internal/fixture"
 	"github.com/Harsh-2002/Buzz/backend/internal/jellyfin"
+	oidcauth "github.com/Harsh-2002/Buzz/backend/internal/oidc"
 	"github.com/Harsh-2002/Buzz/backend/internal/recs"
 	"github.com/Harsh-2002/Buzz/backend/internal/store"
 )
@@ -50,6 +51,7 @@ type Options struct {
 type Server struct {
 	store          *store.Store
 	jellyfin       *jellyfin.Client
+	oidc           *oidcauth.Service
 	projections    *catalog.Manager
 	downloads      *download.Manager
 	recs           *recs.Manager
@@ -132,6 +134,7 @@ func New(opts Options) (*Server, error) {
 	s := &Server{
 		store:          opts.Store,
 		jellyfin:       opts.Jellyfin,
+		oidc:           oidcauth.NewService(),
 		projections:    opts.Projections,
 		downloads:      opts.Downloads,
 		recs:           opts.Recs,
@@ -154,6 +157,13 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /api/v1/auth/quick-connect/{flowID}", s.quickConnectStatus)
 	mux.HandleFunc("POST /api/v1/auth/quick-connect/{flowID}/complete", s.quickConnectComplete)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
+	mux.HandleFunc("GET /api/v1/auth/oidc/start", s.oidcStart)
+	mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.oidcCallback)
+	mux.HandleFunc("GET /api/v1/auth/oidc/link", s.oidcLinkStatus)
+	mux.HandleFunc("POST /api/v1/auth/oidc/link/start", s.oidcLinkStart)
+	mux.HandleFunc("DELETE /api/v1/auth/oidc/link", s.oidcUnlink)
+	mux.HandleFunc("GET /api/v1/auth/oidc/settings", s.oidcSettings)
+	mux.HandleFunc("PUT /api/v1/auth/oidc/settings", s.oidcSettingsUpdate)
 
 	mux.HandleFunc("GET /api/v1/preferences/appearance", s.getAppearance)
 	mux.HandleFunc("PUT /api/v1/preferences/appearance", s.announce("appearance", nil, s.putAppearance))

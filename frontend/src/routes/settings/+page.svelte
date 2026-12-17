@@ -3,6 +3,8 @@
 	import { onMount } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Switch from '#lib/components/Switch.svelte';
+	import OidcLinkSetting from '#lib/auth/OidcLinkSetting.svelte';
+	import OidcSettings from '#lib/auth/OidcSettings.svelte';
 	import RadioAccessSetting from '#lib/radio/RadioAccessSetting.svelte';
 	import { likedDownload } from '#lib/state/liked-download.svelte.ts';
 	import { purgeArt } from '#lib/art/cache.ts';
@@ -407,6 +409,7 @@
 					{profileStatus?.text ?? ''}
 				</p>
 			</form>
+			<OidcLinkSetting />
 		{:else if session.status === 'unavailable'}
 			<div class="row">
 				<div class="row-copy">
@@ -431,6 +434,8 @@
 			</div>
 		{/if}
 	</section>
+
+	<OidcSettings />
 
 	<section class="section" aria-labelledby="appearance-title">
 		<h2 id="appearance-title">Appearance</h2>

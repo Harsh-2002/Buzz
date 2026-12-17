@@ -39,6 +39,13 @@ func WithQuickConnectEnabled(enabled bool) Option {
 	}
 }
 
+// SetQuickConnectEnabled changes the fixture upstream toggle after setup.
+func (h *Handler) SetQuickConnectEnabled(enabled bool) {
+	h.mu.Lock()
+	h.quickConnectEnabled = enabled
+	h.mu.Unlock()
+}
+
 // Handler is an httptest-ready fake Jellyfin HTTP server. It is intentionally
 // allowlisted: unknown and legacy routes return 404, and it never serves a
 // generic proxy.

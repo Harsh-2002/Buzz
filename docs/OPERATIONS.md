@@ -49,6 +49,26 @@ Music library) is a constant or derived.
 | `MUSIC_FIXTURES` | Development only | Development fixture upstream. Leave unset in production. |
 | `MUSIC_FIXTURE_SEED` | Development only | Seed path for fixture mode. Requires `MUSIC_FIXTURES=1`; mutually exclusive with `MUSIC_JELLYFIN_URL`. Leave unset in production. |
 
+### Single sign-on (OIDC)
+
+A Jellyfin administrator can configure one external OpenID Connect provider,
+such as Pocket ID, under **Settings → Sign-in**. Configuration is stored in
+`music.db`; no environment variable or restart is required. Register Buzz as a
+confidential (or public PKCE) client with the exact callback URL shown in
+Settings, and enable `openid`, `profile`, `email`, and `groups` scopes as
+needed. At least one allowed email or group is required before enabling.
+
+Users link their Pocket ID account from **Settings → Account** after signing
+in with Jellyfin. Linking and OIDC sign-in use Jellyfin **Quick Connect** to
+mint independent Jellyfin devices/tokens, so Quick Connect must stay enabled
+in Jellyfin and the reverse proxy must forward the exact `Host` and
+`X-Forwarded-Proto` matching `MUSIC_PUBLIC_ORIGIN`. Each OIDC login gets its
+own Jellyfin token; signing out does not revoke the stored link credential,
+while **Unlink** revokes it. Password login, Quick Connect, and Jellyfin Web
+SSO remain available. The OIDC client secret and link credentials are stored
+encrypted in `music.db`; back up `music.db` together with `secret.key` and
+`token.key`.
+
 ### Radio station
 
 Set `MUSIC_RADIO_ENABLED=1` to enable the station. Jellyfin administrators

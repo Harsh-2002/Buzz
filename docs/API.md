@@ -105,7 +105,7 @@ A `403 forbidden` on a playlist mutation is a permission result, not
 
 | Area | Routes |
 | --- | --- |
-| Auth | `GET /auth/state` · `POST /auth/password` · `POST /auth/quick-connect/start` · `GET /auth/quick-connect/{flowId}` · `POST /auth/quick-connect/{flowId}/complete` · `POST /auth/logout` |
+| Auth | `GET /auth/state` · `POST /auth/password` · `POST /auth/quick-connect/start` · `GET /auth/quick-connect/{flowId}` · `POST /auth/quick-connect/{flowId}/complete` · `POST /auth/logout` · `GET /auth/oidc/start` · `GET /auth/oidc/callback` · `GET /auth/oidc/link` · `POST /auth/oidc/link/start` · `DELETE /auth/oidc/link` · `GET /auth/oidc/settings` · `PUT /auth/oidc/settings` |
 | Preferences | `GET /preferences/appearance` · `PUT /preferences/appearance` · `GET /preferences/profile` · `PUT /preferences/profile` · `GET /preferences/library` · `PUT /preferences/library` · `POST /library/refresh` |
 | Catalog | `GET /library` · `GET /albums` · `GET /albums/{albumId}` · `GET /artists` · `GET /artists/{artistId}` · `GET /genres` · `GET /genres/{genreId}` · `GET /tracks` · `GET /tracks/{trackId}` |
 | Search | `GET /search` |
@@ -1409,9 +1409,14 @@ because Jellyfin is down.
   "user": { "id": "usr1", "name": "Anurag" },
   "server": { "id": "srv1", "name": "Jellyfin", "version": "12.4.0" },
   "library": { "id": "lib-music", "name": "Music", "trackCount": 24, "albumCount": 6 },
-  "quickConnectEnabled": true
+  "quickConnectEnabled": true,
+  "oidc": { "enabled": false, "providerName": "SSO" }
 }
 ```
+
+`oidc.enabled` tells the client to offer external sign-in; `providerName` is
+the admin-configured button label (default `SSO`). Existing local password and
+Quick Connect sign-in remain available whenever OIDC is enabled.
 
 When unauthenticated: `authenticated:false`, `csrfToken:null`,
 `accountKey:null`, `expiresAt:null`, `user:null`, `library:null`. `server` is
@@ -1505,6 +1510,83 @@ on `403`, `404`, `409`, or `410`. Concurrent completions for one flow both retur
 flow row keeps the completed result and a short-lived encrypted session handle
 so a retry can return the same result. No path creates a second app session for
 the same flow.
+
+### Single sign-on (OIDC)
+
+Buzz can use one external OpenID Connect provider (for example Pocket ID) for
+sign-in while Jellyfin remains the source of identity, tokens, catalog, and
+audio. Password login, Quick Connect, and Jellyfin's own SSO path remain
+available. There is no local OIDC user database.
+
+OIDC uses Authorization Code + PKCE S256 with discovery and JWKS verification
+(HTTPS required; HTTP only for loopback development), exact issuer, audience,
+expiry, and nonce validation. A short-lived encrypted `__Host-music_oidc`
+cookie (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, 10 minutes) carries
+state, nonce, verifier, flow mode, and safe return path. The client secret and
+the linked Jellyfin credential are encrypted at rest with the store key and
+are never returned by any endpoint. Login and link flows are rate-limited.
+
+- `GET /auth/oidc/start?redirect=/radio` starts an OIDC login. `redirect` is
+  optional and must be a safe in-app path (default `/`). It redirects to the
+  issuer, or to `/setup?oidc_error=oidc_unavailable` when OIDC is off.
+- `GET /auth/oidc/callback` completes login: verifies the flow, exchanges the
+  code, requires an allowed verified email or group claim, resolves the
+  encrypted `(issuer, subject)` link to a Jellyfin account, then authorizes a
+  fresh Jellyfin Quick Connect device using that link credential and the
+  user's Jellyfin ID. The fresh token is stored in the new app session and
+  `__Host-music_session` is set. Errors redirect to
+  `/setup?oidc_error=<code>` (or `/settings?oidc_error=<code>` for linking).
+  Login error codes: `oidc_unavailable`, `oidc_cancelled`, `oidc_state`,
+  `oidc_failed`, `oidc_denied`, `oidc_not_linked`, `oidc_relink`,
+  `oidc_quick_connect_disabled`. A linked Jellyfin credential that Jellyfin
+  rejects is removed and reported as `oidc_relink`.
+- `GET /auth/oidc/link` (session) returns
+  `{"enabled":true,"providerName":"Pocket ID","linked":true,"email":"…","linkedAt":"…"}`;
+  `linked:false` and empty email/time when no link matches the current issuer
+  and Jellyfin account.
+- `POST /auth/oidc/link/start` (session, CSRF, Origin) returns
+  `{"url":"https://issuer/authorize?…"}` and sets the flow cookie. On callback,
+  the flow must match the current browser session. Buzz creates a separate
+  Jellyfin Quick Connect device authorized by the current session, exchanges
+  it for a dedicated encrypted link credential, and stores `(issuer, subject)`
+  against the Jellyfin account. A second subject for the same account replaces
+  the link and revokes the old credential; a subject linked to another account
+  returns `oidc_link_conflict`. Quick Connect must be enabled in Jellyfin;
+  otherwise link start returns `409 quick_connect_disabled`. A successful link
+  redirects to `/settings?oidc=linked#sign-in`; a conflicting subject redirects
+  to `/settings?oidc_error=oidc_link_conflict#sign-in`.
+- `DELETE /auth/oidc/link` (session, CSRF, Origin) removes all links for the
+  current Jellyfin account across issuers, revokes their Jellyfin devices best
+  effort, and returns `204`.
+- `GET /auth/oidc/settings` (Jellyfin administrator session) returns the
+  public configuration; `PUT /auth/oidc/settings` (administrator session, CSRF,
+  Origin) updates it. The current Jellyfin account is rechecked through
+  `/Users/Me` (`Policy.IsAdministrator`); non-admins get `403 forbidden`.
+
+```json
+{
+  "enabled": true,
+  "providerName": "Pocket ID",
+  "issuerUrl": "https://auth.example.test",
+  "clientId": "buzz",
+  "clientSecretSet": true,
+  "scopes": "openid profile email groups",
+  "allowedEmails": ["owner@example.test"],
+  "allowedGroups": ["infrastructure-admins"],
+  "redirectUrl": "https://music.example.test/api/v1/auth/oidc/callback",
+  "quickConnectEnabled": true
+}
+```
+
+PUT accepts the same fields without `clientSecretSet`, `redirectUrl`, and
+`quickConnectEnabled`, plus write-only `clientSecret` and `clearClientSecret`.
+An omitted or empty `clientSecret` preserves the stored secret; `clearClientSecret`
+removes it. Enabling requires issuer URL, client ID, at least one allowed email
+or group, and `openid` in scopes; `groups` is required when group allowlists are
+set. Saving an enabled configuration fetches and validates the issuer discovery
+document. Email matching requires `email_verified:true`; group names match
+case-insensitively. `redirectUrl` is derived from `MUSIC_PUBLIC_ORIGIN` and must
+match the exact callback URL registered with the provider.
 
 ### `POST /auth/logout`
 

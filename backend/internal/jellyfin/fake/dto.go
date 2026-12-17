@@ -143,15 +143,16 @@ type userDTO struct {
 }
 
 func (h *Handler) userDTO(u *User) userDTO {
-	h.mu.Lock()
-	radioAdmin := h.radioToken != "" && u.UpstreamID == h.seed.Users[0].UpstreamID
-	h.mu.Unlock()
+	// Fixture mode treats the first synthetic account as the Jellyfin
+	// administrator so admin-only settings (Radio, OIDC) are testable without
+	// enabling an unrelated subsystem. Real Jellyfin policies are untouched.
+	isAdmin := len(h.seed.Users) > 0 && u.UpstreamID == h.seed.Users[0].UpstreamID
 	return userDTO{
 		ID:       u.UpstreamID,
 		Name:     u.Name,
 		ServerID: h.seed.Server.ID,
 		Policy: userPolicyDTO{
-			IsAdministrator:       radioAdmin,
+			IsAdministrator:       isAdmin,
 			IsDisabled:            false,
 			EnableMediaPlayback:   true,
 			EnableRemoteAccess:    true,
