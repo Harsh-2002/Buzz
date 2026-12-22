@@ -754,10 +754,10 @@ test('personal playback stays suspended until the room lease ends', async ({ pag
 	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
 	expect((await audioState(page)).src).toContain('/api/v1/party/rooms/');
 
-	// Personal transport is inert during the lease; the room stream keeps playing.
+	// Personal play is disabled during the lease; the room stream keeps playing.
 	const leasedSource = (await audioState(page)).src;
 	await expect(page.locator('.player .play')).toHaveAttribute('aria-label', 'Play');
-	await page.locator('.player .play').click();
+	await expect(page.locator('.player .play')).toBeDisabled();
 	await page.waitForTimeout(300);
 	expect((await audioState(page)).src).toBe(leasedSource);
 	expect((await audioState(page)).paused).toBe(false);

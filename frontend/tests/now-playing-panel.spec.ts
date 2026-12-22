@@ -192,6 +192,24 @@ test('desktop geometry holds at 1440, 1280, 1024 and the 1024×600 squeeze', asy
 		await expect(page.locator('.player .play')).toBeVisible();
 		await expect(page.locator('.stage-heading .heart')).toBeVisible();
 
+		// The heart shares the title's row at the cover's right edge; it must not
+		// leak the TrackRow grid-area and wrap beneath the title.
+		const stageHeading = box(await page.locator('.stage-heading').boundingBox());
+		const stageTitle = box(await page.locator('.stage-title').boundingBox());
+		const stageHeart = box(await page.locator('.stage-heading .heart').boundingBox());
+		expect(Math.round(stageHeading.height), `${label} stage heading row`).toBe(44);
+		expect(Math.abs(stageHeart.y - stageHeading.y), `${label} heart top`).toBeLessThanOrEqual(0.5);
+		expect(
+			Math.abs(
+				stageHeart.y + stageHeart.height / 2 - (stageTitle.y + stageTitle.height / 2)
+			),
+			`${label} heart centred with title`
+		).toBeLessThanOrEqual(1);
+		expect(
+			Math.abs(stageHeart.x + stageHeart.width - (art.x + art.width)),
+			`${label} heart aligned to cover edge`
+		).toBeLessThanOrEqual(1);
+
 		const hit = await page.locator('.now .art').evaluate((element) => {
 			const rect = element.getBoundingClientRect();
 			return {
@@ -705,7 +723,7 @@ test('light Classic and Ocean keep the panel on tokens and readable', async ({ p
 		await page.request
 			.put('/api/v1/preferences/appearance', {
 				headers: { Origin: origin, 'X-CSRF-Token': await csrf(page) },
-				data: { day: 'classic', night: 'classic', mode: 'system' }
+				data: { day: 'mono', night: 'mono', mode: 'system' }
 			})
 			.catch(() => undefined);
 	}

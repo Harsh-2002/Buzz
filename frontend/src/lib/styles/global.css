@@ -371,10 +371,10 @@ h1[tabindex='-1']:focus {
 	outline: none;
 }
 
-/* The caret shows focus in a text field, and a select keeps its normal 1 px
-   border: no ring, glow or accent border for pointer or keyboard users.
-   Buttons, links, switches and tabs keep the ring above. Forced-colors modes
-   keep the system focus indicator. */
+/* Fields use a quiet local indicator instead of an outer ring: the border
+   steps to --muted and the fill to --surface-hover on focus, so keyboard users
+   can see where they are without a bright halo. Buttons, links, switches and
+   tabs keep the ring above. Forced-colors modes keep the system indicator. */
 @media (forced-colors: none) {
 	input:is(:not([type]), [type='text'], [type='search'], [type='email'], [type='url'], [type='password'], [type='number'], [type='tel']):is(:focus, :focus-visible),
 	textarea:is(:focus, :focus-visible),
@@ -382,6 +382,20 @@ h1[tabindex='-1']:focus {
 		outline: none;
 		box-shadow: none;
 	}
+}
+
+html .field input:focus-visible,
+html .field select:focus-visible,
+html .field textarea:focus-visible,
+html .search-row input:focus-visible,
+html .stepper input:focus-visible,
+html .select-pill > select:focus-visible {
+	border-color: var(--muted);
+	background-color: var(--surface-hover);
+}
+
+html .search-form:focus-within {
+	border-color: var(--muted);
 }
 
 /* A native select dressed as an app pill. The select keeps the platform

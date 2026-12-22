@@ -3,8 +3,9 @@ import { e2ePassword, e2eUsername, isComposed } from './e2e-env.ts';
 
 test.skip(isComposed, 'Needs the fixture library.');
 
-// Nothing focuses a text field by itself, and a focused field shows its caret,
-// not a ring: normal 1 px border, no accent border, outline or glow.
+// Nothing focuses a text field by itself. A focused field keeps its quiet local
+// indicator — border steps to --muted and fill to --surface-hover — with no
+// outer ring, glow or accent halo.
 
 async function signIn(page: Page): Promise<void> {
 	await page.goto('/setup');
@@ -34,6 +35,7 @@ async function fieldLook(page: Page, selector: string) {
 			outline: own.outlineStyle,
 			shadow: own.boxShadow,
 			border: own.borderColor,
+			background: own.backgroundColor,
 			wrapBorder: outer?.borderColor ?? '',
 			wrapShadow: outer?.boxShadow ?? '',
 			wrapOutline: outer?.outlineStyle ?? ''
@@ -41,7 +43,7 @@ async function fieldLook(page: Page, selector: string) {
 	}, selector);
 }
 
-test.describe('no auto-focus and no field ring', () => {
+test.describe('no auto-focus and quiet field focus', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 
 	test('opening Search, from the sidebar or the URL, leaves focus off the field', async ({
@@ -57,7 +59,7 @@ test.describe('no auto-focus and no field ring', () => {
 		expect(await activeTag(page)).not.toMatch(/^input/);
 	});
 
-	test('a focused Search field keeps its normal border and shows no ring', async ({ page }) => {
+	test('a focused Search field steps its border quietly and shows no ring', async ({ page }) => {
 		await signIn(page);
 		await page.goto('/search');
 		const before = await fieldLook(page, '#search-input');
@@ -68,17 +70,16 @@ test.describe('no auto-focus and no field ring', () => {
 		expect(after.shadow).toBe('none');
 		expect(after.wrapShadow).toBe('none');
 		expect(after.wrapOutline).toBe('none');
-		// Same border before and after focus: no accent border.
-		expect(after.border).toBe(before.border);
-		expect(after.wrapBorder).toBe(before.wrapBorder);
-		// Keyboard focus is the same: the caret is the indicator.
+		// The search shell gains a quiet muted border instead of an accent ring.
+		expect(after.wrapBorder).not.toBe(before.wrapBorder);
+		// Keyboard focus shows the same quiet local indicator.
 		await page.locator('body').click({ position: { x: 700, y: 500 } });
 		await page.keyboard.press('Tab');
 		const tabbed = await page.evaluate(() => document.activeElement?.id);
 		if (tabbed === 'search-input') {
 			const keyboard = await fieldLook(page, '#search-input');
 			expect(keyboard.outline).toBe('none');
-			expect(keyboard.wrapBorder).toBe(before.wrapBorder);
+			expect(keyboard.wrapBorder).toBe(after.wrapBorder);
 		}
 	});
 
@@ -106,11 +107,14 @@ test.describe('no auto-focus and no field ring', () => {
 		await expect(dialog.getByRole('heading', { name: 'New playlist' })).toBeFocused();
 		expect(await activeTag(page)).not.toMatch(/^input/);
 		const field = dialog.getByLabel('Name');
+		const idle = await fieldLook(page, '.playlist-dialog input[type="text"]');
 		await field.click();
 		await expect(field).toBeFocused();
 		const look = await fieldLook(page, '.playlist-dialog input[type="text"]');
 		expect(look.outline).toBe('none');
 		expect(look.shadow).toBe('none');
+		expect(look.border).not.toBe(idle.border);
+		expect(look.background).not.toBe(idle.background);
 		await page.keyboard.press('Escape');
 		await expect(dialog).toBeHidden();
 		await expect(create).toBeFocused();
@@ -127,11 +131,14 @@ test.describe('no auto-focus and no field ring', () => {
 		await expect(picker.getByRole('heading', { name: 'Add to playlist' })).toBeFocused();
 		const search = picker.getByRole('combobox', { name: 'Search playlists' });
 		await expect(search).not.toBeFocused();
+		const idle = await fieldLook(page, '#playlist-picker-search');
 		await search.click();
 		await expect(search).toBeFocused();
 		const look = await fieldLook(page, '#playlist-picker-search');
 		expect(look.outline).toBe('none');
 		expect(look.shadow).toBe('none');
+		expect(look.border).not.toBe(idle.border);
+		expect(look.background).not.toBe(idle.background);
 	});
 
 	test('the sign-in form does not focus a field on arrival', async ({ page }) => {
@@ -140,9 +147,13 @@ test.describe('no auto-focus and no field ring', () => {
 		await page.waitForTimeout(500);
 		expect(await activeTag(page)).not.toMatch(/^input/);
 		const field = page.getByLabel('Username');
+		const selector = 'input[autocomplete="username"], #username, input[name="username"]';
+		const idle = await fieldLook(page, selector);
 		await field.click();
-		const look = await fieldLook(page, 'input[autocomplete="username"], #username, input[name="username"]');
+		const look = await fieldLook(page, selector);
 		expect(look.outline).toBe('none');
 		expect(look.shadow).toBe('none');
+		expect(look.border).not.toBe(idle.border);
+		expect(look.background).not.toBe(idle.background);
 	});
 });

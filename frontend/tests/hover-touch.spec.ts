@@ -66,6 +66,14 @@ async function token(page: Page, name: string): Promise<string> {
 	}, name);
 }
 
+function waitForFavoriteWrite(page: Page): Promise<import('@playwright/test').Response> {
+	return page.waitForResponse(
+		(response) =>
+			/\/api\/v1\/tracks\/[^/]+\/favorite$/.test(new URL(response.url()).pathname) &&
+			response.request().method() !== 'GET'
+	);
+}
+
 test.describe('touch input', () => {
 	test.use({
 		viewport: { width: 390, height: 844 },
@@ -105,7 +113,9 @@ test.describe('touch input', () => {
 		const heart = row.locator('.heart');
 		const heartIdle = await styles(heart);
 		const wasPressed = (await heart.getAttribute('aria-pressed')) === 'true';
+		const liked = waitForFavoriteWrite(page);
 		await heart.tap();
+		expect((await liked).ok()).toBe(true);
 		await expect(heart).toHaveAttribute('aria-pressed', wasPressed ? 'false' : 'true');
 		await page.waitForTimeout(250);
 		const heartAfter = await styles(heart);
@@ -120,6 +130,12 @@ test.describe('touch input', () => {
 			transform: rowIdle.transform,
 			boxShadow: rowIdle.boxShadow
 		});
+
+		// Put the like back: the fixture account is shared by later specs.
+		const restoredLike = waitForFavoriteWrite(page);
+		await heart.tap();
+		expect((await restoredLike).ok()).toBe(true);
+		await expect(heart).toHaveAttribute('aria-pressed', wasPressed ? 'true' : 'false');
 
 		// The row menu keeps its trigger free of the hover fill after the sheet closes.
 		const trigger = row.locator('summary');
@@ -167,7 +183,9 @@ test.describe('touch input', () => {
 		const nowHeart = page.locator('.now .transport .heart');
 		const nowHeartIdle = await styles(nowHeart);
 		const nowWasPressed = (await nowHeart.getAttribute('aria-pressed')) === 'true';
+		const nowLiked = waitForFavoriteWrite(page);
 		await nowHeart.tap();
+		expect((await nowLiked).ok()).toBe(true);
 		await expect(nowHeart).toHaveAttribute('aria-pressed', nowWasPressed ? 'false' : 'true');
 		await page.waitForTimeout(300);
 		const nowHeartAfter = await styles(nowHeart);
@@ -176,6 +194,12 @@ test.describe('touch input', () => {
 			.toBe(nowHeartIdle.background);
 		expect(nowHeartAfter.color).not.toBe(await token(page, '--ink'));
 		expect(nowHeartAfter.outlineStyle).toBe('none');
+
+		// Put this like back too: the fixture account is shared by later specs.
+		const restoredNow = waitForFavoriteWrite(page);
+		await nowHeart.tap();
+		expect((await restoredNow).ok()).toBe(true);
+		await expect(nowHeart).toHaveAttribute('aria-pressed', nowWasPressed ? 'true' : 'false');
 
 		// Bottom navigation: the selected tab keeps the idle selected fill, not its hover value.
 		await page.goto('/');

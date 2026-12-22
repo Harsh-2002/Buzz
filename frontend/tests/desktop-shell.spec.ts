@@ -266,10 +266,12 @@ test.describe('desktop sidebar', () => {
 	test('adapts the rail below 1024 and the bottom bar on phone', async ({ page }) => {
 		await signIn(page);
 		const nav = page.locator('nav.app-nav');
-		for (const width of [1280, 1024, 1023, 768, 600, 599, 390, 320]) {
+		// 1024–1151 defaults to the compact 72 px rail; the full 232 px sidebar
+		// returns at 1152 unless the device saved an explicit preference.
+		for (const width of [1280, 1152, 1024, 1023, 768, 600, 599, 390, 320]) {
 			await page.setViewportSize({ width, height: 800 });
 			const box = await nav.boundingBox();
-			if (width >= 1024) expect(Math.round(box!.width)).toBe(232);
+			if (width >= 1152) expect(Math.round(box!.width)).toBe(232);
 			else if (width >= 600) expect(Math.round(box!.width)).toBe(72);
 			else expect(Math.round(box!.width)).toBe(width);
 			expect(
@@ -283,6 +285,11 @@ test.describe('desktop sidebar', () => {
 
 test.describe('sidebar list', () => {
 	test.use({ viewport: { width: 1024, height: 600 } });
+	test.beforeEach(async ({ page }) => {
+		// Keep the desktop sidebar expanded at 1024 so the scrolling list and
+		// footer geometry are exercised rather than the compact default rail.
+		await page.addInitScript(() => localStorage.setItem('music.sidebar.collapsed', '0'));
+	});
 
 	test('scrolls playlists without moving the header or footer', async ({ page }) => {
 		test.skip(isComposed, 'Playlist writes use the fixture app.');
@@ -366,6 +373,8 @@ test.describe('quiet sidebar chrome', () => {
 		}) => {
 			test.skip(isComposed, 'Needs the fixture playlists and a playable album.');
 			await page.setViewportSize(viewport);
+			// This suite pins the expanded sidebar chrome at every listed width.
+			await page.addInitScript(() => localStorage.setItem('music.sidebar.collapsed', '0'));
 			await signIn(page);
 			await page.goto('/album/alb-1');
 			await page.getByRole('group', { name: 'Album actions' }).getByRole('button', { name: 'Play', exact: true }).click();

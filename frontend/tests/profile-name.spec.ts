@@ -327,6 +327,10 @@ for (const [width, height] of [
 		});
 
 		test('stay on one line without overflow', async ({ page }) => {
+			if (width >= 1024) {
+				// The account name is shown in the expanded desktop sidebar.
+				await page.addInitScript(() => localStorage.setItem('music.sidebar.collapsed', '0'));
+			}
 			await signIn(page);
 			await openSettings(page);
 			await saveName(page, LONG_NAME);

@@ -83,5 +83,22 @@ test.describe('Download Liked Songs', () => {
 		await expect(
 			page.getByRole('switch', { name: 'Download Liked Songs automatically' })
 		).toHaveAttribute('aria-checked', 'true');
+
+		// Restore the shared fixture account: auto-download off, second song
+		// back to its seed-unliked state.
+		await page.getByRole('switch', { name: 'Download Liked Songs automatically' }).click();
+		await expect(
+			page.getByRole('switch', { name: 'Download Liked Songs automatically' })
+		).toHaveAttribute('aria-checked', 'false');
+		await page.goto('/album/alb-1');
+		const secondAgain = page.locator('.track-row').nth(1).locator('.heart');
+		const removed = page.waitForResponse(
+			(response) =>
+				response.url().endsWith('/api/v1/tracks/trk-102/favorite') &&
+				response.request().method() === 'DELETE'
+		);
+		await secondAgain.click();
+		expect((await removed).ok()).toBe(true);
+		await expect(secondAgain).toHaveAttribute('aria-pressed', 'false');
 	});
 });

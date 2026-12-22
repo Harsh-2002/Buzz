@@ -1192,6 +1192,7 @@ test.describe('desktop playlists', () => {
 		await createPlaylist(page, name);
 		await createPlaylist(page, `${name} Two`);
 		await createPlaylist(page, `${name} Three`);
+		await page.addInitScript(() => localStorage.setItem('music.sidebar.collapsed', '0'));
 		await page.reload();
 		await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 		const nav = page.locator('nav.app-nav');

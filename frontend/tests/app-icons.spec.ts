@@ -361,6 +361,12 @@ test('palette and System changes update the live icon, touch icon, manifest, and
 			throw new Error(`Unclassified referenced asset: ${href}`);
 		}
 	}
+
+	// Restore the shared fixture defaults so later specs see System+Mono.
+	await choosePalette(page, 'Day', 'Mono (default)');
+	await choosePalette(page, 'Night', 'Mono (default)');
+	await expect(page.locator('html')).toHaveAttribute('data-theme-mode', 'system');
+	await expect(page.locator('html')).toHaveAttribute('data-palette', 'mono');
 });
 
 test('every palette manifest names the app Music and matches its palette tokens', async ({

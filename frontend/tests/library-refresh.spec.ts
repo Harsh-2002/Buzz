@@ -88,14 +88,23 @@ test.describe('library refresh interval', () => {
 		expect(Date.parse(next!) - Date.parse(last!)).toBe(15 * 60_000);
 		await expect(page.getByTestId('next-refresh')).toContainText('After');
 		await expect(page.getByRole('button', { name: 'Refresh now' })).toBeEnabled();
-		// The field has no highlighted focus border or ring.
-		const before = await minutes(page).evaluate((el) => getComputedStyle(el).borderColor);
+		// Focus uses a quiet muted border and fill, without an outer ring or glow.
+		const before = await minutes(page).evaluate((el) => {
+			const s = getComputedStyle(el);
+			return { border: s.borderColor, background: s.backgroundColor };
+		});
 		await minutes(page).focus();
 		const after = await minutes(page).evaluate((el) => {
 			const s = getComputedStyle(el);
-			return { border: s.borderColor, outline: s.outlineStyle, shadow: s.boxShadow };
+			return {
+				border: s.borderColor,
+				background: s.backgroundColor,
+				outline: s.outlineStyle,
+				shadow: s.boxShadow
+			};
 		});
-		expect(after.border).toBe(before);
+		expect(after.border).not.toBe(before.border);
+		expect(after.background).not.toBe(before.background);
 		expect(after.outline).toBe('none');
 		expect(after.shadow).toBe('none');
 	});

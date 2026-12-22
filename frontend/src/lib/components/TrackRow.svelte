@@ -331,7 +331,7 @@
 		text-overflow: ellipsis;
 	}
 
-	:global(.heart) {
+	.track-row :global(.heart) {
 		grid-area: heart;
 		position: relative;
 		z-index: 2;

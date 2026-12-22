@@ -349,8 +349,14 @@
 	/* The same narrow-list steps as the Songs rows (the playlist list is a
 	   `track-list` container; thresholds are in rem so large text follows):
 	   32 px art with a two-line title, then Like moves into the More menu, then
-	   the art goes, so the title keeps its width. */
+	   the art goes, so the title keeps its width. The tighter phone padding and
+	   gap match TrackRow so Songs and Playlist title columns line up. */
 	@media (width < 600px) {
+		.playlist-row {
+			--row-pad-x: var(--space-2);
+			column-gap: var(--row-gap);
+		}
+
 		@container track-list (width < 22rem) {
 			.playlist-row {
 				grid-template-columns: 32px minmax(0, 1fr) var(--control) var(--control);

@@ -280,6 +280,7 @@ test('a Music listener can return from private Radio using Continue listening', 
 			&& Math.abs(historyBox.width - trackBox.width) <= 1
 			&& play.x >= progress.x + progress.width;
 	}).toBe(true);
+	const originalFavorite = (await (await page.request.get('/api/v1/tracks/trk-101')).json()).favorite === true;
 	for (const [next, label] of [[true, 'Add to Liked Songs'], [false, 'Remove from Liked Songs']] as const) {
 		const detail = await page.request.get('/api/v1/tracks/trk-101');
 		if ((await detail.json()).favorite !== next) {
@@ -290,6 +291,15 @@ test('a Music listener can return from private Radio using Continue listening', 
 		}
 		await expect(radioTrack.getByRole('button', { name: next ? 'Remove from Liked Songs' : 'Add to Liked Songs' }))
 			.toHaveAttribute('aria-pressed', String(next));
+	}
+	// Put the seed like back so later specs see the default Liked Songs.
+	if (originalFavorite) {
+		const response = page.waitForResponse((res) => res.url().endsWith('/api/v1/tracks/trk-101/favorite') &&
+			res.request().method() === 'PUT');
+		await radioTrack.getByRole('button', { name: 'Add to Liked Songs' }).click();
+		expect((await response).ok()).toBe(true);
+		await expect(radioTrack.getByRole('button', { name: 'Remove from Liked Songs' }))
+			.toHaveAttribute('aria-pressed', 'true');
 	}
 	expect(fixture.negotiations()).toBe(0);
 	expect(await isPaused()).toBe(false);

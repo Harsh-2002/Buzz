@@ -721,14 +721,11 @@ test.describe('party lease', () => {
 		await expect(bar.getByRole('slider', { name: 'Volume', exact: true })).toBeEnabled();
 		await expect(bar.getByRole('slider', { name: 'Seek', exact: true })).toBeDisabled();
 
-		// The existing transport stays focusable but inert, as it was before.
+		// Personal play is disabled while the Party lease owns playback.
 		const play = bar.locator('.play');
-		await expect(play).toBeEnabled();
-		const source = await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentSrc);
-		await play.click();
-		await page.waitForTimeout(300);
-		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentSrc)).toBe(
-			source
+		await expect(play).toBeDisabled();
+		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentSrc)).not.toBe(
+			''
 		);
 		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(false);
 

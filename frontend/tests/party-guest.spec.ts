@@ -642,6 +642,8 @@ test('a signed-in member who opens a public link joins as a member, after confir
 	const member = await openHost(browser, baseURL, 'demo-b');
 	try {
 		const created = await createGuestRoom(host, 'Both ways');
+		const first = (await addTrack(host, created.roomId, 'trk-101')).entries[0];
+		await play(host, created.roomId, first.id, true);
 		await member.page.goto(created.guestUrl);
 		// The member app takes over with its own shell and a confirm card;
 		// nothing joins silently, and the secret is out of the address bar.

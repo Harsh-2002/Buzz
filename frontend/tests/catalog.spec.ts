@@ -375,6 +375,7 @@ test('phone album sort keeps keyboard focus inside the control', async ({ page }
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signIn(page);
 	await page.goto('/library/albums');
+	await waitForAppBoot(page);
 	const sort = page.getByLabel('Sort albums');
 	const control = page.locator('.sort');
 	const border = await control.evaluate((element) => getComputedStyle(element).borderColor);
@@ -744,7 +745,7 @@ test('search scopes stay reachable at 320', async ({ page }) => {
 	expect(selectedBox!.x + selectedBox!.width).toBeLessThanOrEqual(box!.x + box!.width + 1);
 });
 
-test('search keeps its border on focus: the caret, not a ring, shows it', async ({ page }) => {
+test('search focus changes its border quietly without a ring', async ({ page }) => {
 	await signIn(page);
 	await page.goto('/search');
 	await waitForAppBoot(page);
@@ -761,8 +762,12 @@ test('search keeps its border on focus: the caret, not a ring, shows it', async 
 		await expect(input).toBeFocused();
 		await expect(form).toHaveCSS('border-top-width', '2px');
 		await expect(form).toHaveCSS('border-top-style', 'solid');
-		// No accent border, ring or glow for pointer or keyboard focus.
-		await expect(form).toHaveCSS('border-top-color', idle);
+		if (forcedColors === 'none') {
+			// Quiet local focus: muted border, no accent border, ring or glow.
+			expect(
+				await form.evaluate((element) => getComputedStyle(element).borderTopColor)
+			).not.toBe(idle);
+		}
 		await expect(form).toHaveCSS('outline-style', 'none');
 		await expect(form).toHaveCSS('box-shadow', 'none');
 		await expect(input).toHaveCSS('outline-style', 'none');

@@ -412,6 +412,7 @@ test.describe('album detail polish', () => {
 
 		const heart = page.locator('.album-hero .heart');
 		const status = page.locator('.album-hero .download-status');
+		const initialPressed = (await heart.getAttribute('aria-pressed')) === 'true';
 		await heart.click();
 		await expect(status).toHaveText('Like couldn’t be updated. Try again.');
 		await expect(heart).toHaveClass(/failed/);
@@ -421,6 +422,15 @@ test.describe('album detail polish', () => {
 		await page.unroute('**/api/v1/albums/alb-1/favorite');
 		await heart.click();
 		await expect(status).toHaveText(/^\s*$/);
+		// Put the album like back for later specs sharing this fixture account.
+		const restored = page.waitForResponse(
+			(response) =>
+				response.url().endsWith('/api/v1/albums/alb-1/favorite') &&
+				response.request().method() !== 'GET'
+		);
+		await heart.click();
+		expect((await restored).ok()).toBe(true);
+		await expect(heart).toHaveAttribute('aria-pressed', String(initialPressed));
 	});
 
 	test('does not substitute another track when an offline download is partial', async ({ page }) => {

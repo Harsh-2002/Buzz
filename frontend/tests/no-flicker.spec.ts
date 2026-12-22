@@ -32,6 +32,14 @@ function trackRequests(page: Page): { list: string[] } {
 	};
 }
 
+function waitForFavoriteWrite(page: Page): Promise<import('@playwright/test').Response> {
+	return page.waitForResponse(
+		(response) =>
+			/\/api\/v1\/(?:tracks|albums)\/[^/]+\/favorite$/.test(new URL(response.url()).pathname) &&
+			response.request().method() !== 'GET'
+	);
+}
+
 test.describe('no flicker on state changes', () => {
 	test('liking a song row patches only that heart', async ({ page }) => {
 		test.skip(isComposed, 'Fixture-only mutation probe.');
@@ -47,7 +55,9 @@ test.describe('no flicker on state changes', () => {
 		const requests = trackRequests(page);
 		const probe = await installFlickerProbe(page);
 		const scrollBefore = await page.evaluate(() => window.scrollY);
+		const liked = waitForFavoriteWrite(page);
 		await heart.click();
+		expect((await liked).ok()).toBe(true);
 		await expect(heart).toHaveAttribute('aria-pressed', String(!wasPressed));
 		await page.waitForTimeout(1200);
 		const report = await probe.report();
@@ -72,6 +82,12 @@ test.describe('no flicker on state changes', () => {
 			),
 			requests.list.join('\n')
 		).toEqual([]);
+
+		// Put the like back for later specs sharing this fixture account.
+		const restored = waitForFavoriteWrite(page);
+		await heart.click();
+		expect((await restored).ok()).toBe(true);
+		await expect(heart).toHaveAttribute('aria-pressed', String(wasPressed));
 	});
 
 	test('unliking on Liked Songs removes only that row', async ({ page }) => {
@@ -83,10 +99,12 @@ test.describe('no flicker on state changes', () => {
 		const count = await rows.count();
 		test.skip(count === 0, 'Seed account has no liked songs in this run.');
 		const first = rows.first();
-		const title = await first.locator('.title-label').innerText();
+		const title = (await first.locator('.title-label').innerText()).trim();
 		const rowsTotal = await snapshotNodes(page, '.track-row');
 		const probe = await installFlickerProbe(page);
+		const unliked = waitForFavoriteWrite(page);
 		await first.locator('.heart').click();
+		expect((await unliked).ok()).toBe(true);
 		await expect(page.locator('.track-row', { hasText: title })).toHaveCount(0);
 		await page.waitForTimeout(800);
 		const report = await probe.report();
@@ -95,6 +113,16 @@ test.describe('no flicker on state changes', () => {
 		expect(report.skeletons).toBe(0);
 		expect(await countSurvivingNodes(page, '.track-row')).toBe(rowsTotal - 1);
 		await expect(page.locator('.track-row')).toHaveCount(count - 1);
+
+		// Put the like back for later specs sharing this fixture account.
+		await page.goto('/library/songs');
+		const liked = page.locator('.track-row', { hasText: title }).first().locator('.heart');
+		if ((await liked.getAttribute('aria-pressed')) !== 'true') {
+			const restored = waitForFavoriteWrite(page);
+			await liked.click();
+			expect((await restored).ok()).toBe(true);
+			await expect(liked).toHaveAttribute('aria-pressed', 'true');
+		}
 	});
 
 	test('liking from the player bar does not flash Home artwork', async ({ page }) => {
@@ -111,7 +139,9 @@ test.describe('no flicker on state changes', () => {
 		const imgsTotal = await snapshotNodes(page, 'img');
 		const requests = trackRequests(page);
 		const probe = await installFlickerProbe(page);
+		const liked = waitForFavoriteWrite(page);
 		await barHeart.click();
+		expect((await liked).ok()).toBe(true);
 		await expect(barHeart).toHaveAttribute('aria-pressed', String(!wasPressed));
 		await page.waitForTimeout(1200);
 		const report = await probe.report();
@@ -125,6 +155,12 @@ test.describe('no flicker on state changes', () => {
 			requests.list.filter((line) => line.startsWith('GET /api/v1/home')),
 			requests.list.join('\n')
 		).toEqual([]);
+
+		// Put the like back for later specs sharing this fixture account.
+		const restored = waitForFavoriteWrite(page);
+		await barHeart.click();
+		expect((await restored).ok()).toBe(true);
+		await expect(barHeart).toHaveAttribute('aria-pressed', String(wasPressed));
 	});
 
 	test('liking an album track and the album keeps every cover in place', async ({ page }) => {
@@ -137,7 +173,9 @@ test.describe('no flicker on state changes', () => {
 		const heart = row.locator('.heart');
 		const wasPressed = (await heart.getAttribute('aria-pressed')) === 'true';
 		const probe = await installFlickerProbe(page);
+		const liked = waitForFavoriteWrite(page);
 		await heart.click();
+		expect((await liked).ok()).toBe(true);
 		await expect(heart).toHaveAttribute('aria-pressed', String(!wasPressed));
 		await page.waitForTimeout(1000);
 		let report = await probe.report();
@@ -146,15 +184,26 @@ test.describe('no flicker on state changes', () => {
 		expect(report.removedRows).toBe(0);
 		await probe.stop();
 
-		const albumHeart = page.getByRole('button', { name: /Liked Songs/ }).first();
+		const albumHeart = page.locator('.album-hero .heart');
 		await probeCleanup(page);
 		const probe2 = await installFlickerProbe(page);
+		const albumLiked = waitForFavoriteWrite(page);
 		await albumHeart.click();
+		expect((await albumLiked).ok()).toBe(true);
 		await page.waitForTimeout(1000);
 		report = await probe2.report();
 		await probe2.stop();
 		expect(report.removedImgs).toBe(0);
 		expect(report.removedRows).toBe(0);
+
+		// Put both toggles back for later specs sharing this fixture account.
+		let restored = waitForFavoriteWrite(page);
+		await heart.click();
+		expect((await restored).ok()).toBe(true);
+		await expect(heart).toHaveAttribute('aria-pressed', String(wasPressed));
+		restored = waitForFavoriteWrite(page);
+		await albumHeart.click();
+		expect((await restored).ok()).toBe(true);
 	});
 
 	test('a failed like rolls back quietly with feedback and no churn', async ({ page }) => {
@@ -194,7 +243,9 @@ test.describe('no flicker on state changes', () => {
 		const probe = await installFlickerProbe(page);
 		const heart = page.locator('.transport .heart').first();
 		const wasPressed = (await heart.getAttribute('aria-pressed')) === 'true';
+		const liked = waitForFavoriteWrite(page);
 		await heart.click();
+		expect((await liked).ok()).toBe(true);
 		await page.waitForTimeout(1000);
 		const pressedStates = await page.evaluate(() =>
 			[...document.querySelectorAll('.heart')]
@@ -207,6 +258,12 @@ test.describe('no flicker on state changes', () => {
 		expect(report.removedImgs).toBe(0);
 		expect(report.addedImgs).toBe(0);
 		expect(report.cls).toBe(0);
+
+		// Put the like back for later specs sharing this fixture account.
+		const restored = waitForFavoriteWrite(page);
+		await heart.click();
+		expect((await restored).ok()).toBe(true);
+		await expect(heart).toHaveAttribute('aria-pressed', String(wasPressed));
 	});
 
 	test('adding to a playlist from a song does not refetch the song list', async ({ page }) => {

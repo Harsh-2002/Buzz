@@ -630,6 +630,10 @@ for (const safeCase of safeCases) {
 			page,
 			context
 		}) => {
+			if (safeCase.width >= 1024) {
+				// This geometry check pins the expanded sidebar at desktop widths.
+				await page.addInitScript(() => localStorage.setItem('music.sidebar.collapsed', '0'));
+			}
 			await signIn(page);
 			await playAlbum(page);
 			await page.goto('/library/songs');

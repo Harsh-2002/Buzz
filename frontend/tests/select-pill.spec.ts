@@ -158,7 +158,9 @@ test('sort pill geometry holds at tablet and desktop widths', async ({ page }) =
 	}
 });
 
-test('sort pill has no focus border, and 200% text keeps the chevron clear', async ({ page }) => {
+test('sort pill has a quiet local focus state, and 200% text keeps the chevron clear', async ({
+	page
+}) => {
 	test.setTimeout(120_000);
 	test.skip(isComposed, 'Fixture-only: creates a playlist through the fixture API.');
 	await page.setViewportSize({ width: 1024, height: 900 });
@@ -168,12 +170,20 @@ test('sort pill has no focus border, and 200% text keeps the chevron clear', asy
 		await page.goto(entry.path);
 		const sort = page.getByLabel(entry.label);
 		await expect(sort).toBeVisible();
-		const borderBefore = await sort.evaluate((el) => getComputedStyle(el).borderColor);
+		const idle = await sort.evaluate((el) => {
+			const style = getComputedStyle(el);
+			return { border: style.borderColor, background: style.backgroundColor };
+		});
 		await sort.focus();
 		await expect(sort).toBeFocused();
 		await expect(sort).toHaveCSS('outline-style', 'none');
 		await expect(sort).toHaveCSS('box-shadow', 'none');
-		expect(await sort.evaluate((el) => getComputedStyle(el).borderColor)).toBe(borderBefore);
+		const focused = await sort.evaluate((el) => {
+			const style = getComputedStyle(el);
+			return { border: style.borderColor, background: style.backgroundColor };
+		});
+		expect(focused.border).not.toBe(idle.border);
+		expect(focused.background).not.toBe(idle.background);
 		await sort.blur();
 	}
 
@@ -286,13 +296,13 @@ test('chevron contrast is at least 4.5:1 in every palette, day and night', async
 	}
 	// Surface the measured table in the test output on failure runs.
 	expect(ratios).toHaveLength(PALETTES.length * 2 * PAGES.length);
-	// Leave the shared account on System mode for later spec files.
+	// Leave the shared account on System+Mono for later spec files.
 	await page.evaluate(async () => {
 		const state = await (await fetch('/api/v1/auth/state')).json();
 		await fetch('/api/v1/preferences/appearance', {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrfToken },
-			body: JSON.stringify({ mode: 'system' })
+			body: JSON.stringify({ day: 'mono', night: 'mono', mode: 'system' })
 		});
 	});
 });

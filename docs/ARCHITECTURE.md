@@ -1052,9 +1052,10 @@ track on wider screens. Tap opening and dismissal leave controls unhighlighted;
 keyboard focus inside the menu uses a local fill and icon/text color.
 Nothing focuses a text field on its own: opening a page, dialog, menu or picker
 never moves focus to an input (dialogs focus their title, and a tap or click
-puts the caret in a field). Text inputs and selects keep their 1 px `--line`
-border on focus, with no ring, glow or accent border; the caret shows focus.
-Buttons, links, switches and tabs keep the visible focus ring.
+puts the caret in a field). Text inputs and selects use a quiet local focus
+state: the 1 px border steps to `--muted` and the fill to `--surface-hover`,
+with no outer ring, glow or accent halo. Buttons, links, switches and tabs keep
+the visible focus ring.
 Library contains the permanent **Liked Songs** route at `/library/liked`.
 The PWA and service worker require HTTPS, with a localhost development
 exception. In Dark, Light, and System modes, the page, navigation, mini-player,
@@ -1127,7 +1128,7 @@ sit in fixed-height lines, so nothing moves when they load.
 
 **Library refresh.** Library has **Refresh library from Jellyfin every
 [−] N [+] minutes**: a numeric field (1–1440, default 15, 16 px text, no
-automatic focus and no highlighted focus border) with 44 px stepper buttons. It
+automatic focus, quiet muted-border/fill focus) with 44 px stepper buttons. It
 saves on blur or Enter, or on each step, with the same calm inline "Saved", an
 optimistic update that rolls back with a message on failure, and the
 `revision` conflict rule as the palettes and the profile name; it is stored per

@@ -190,7 +190,8 @@ const breakpoints = [
 	{ width: 600, navWidth: 72, playerHeight: 64, playerLeft: 72 },
 	{ width: 768, navWidth: 72, playerHeight: 64, playerLeft: 72 },
 	{ width: 1023, navWidth: 72, playerHeight: 64, playerLeft: 72 },
-	{ width: 1024, navWidth: 232, playerHeight: 96, playerLeft: 0 },
+	{ width: 1024, navWidth: 72, playerHeight: 96, playerLeft: 0 },
+	{ width: 1152, navWidth: 232, playerHeight: 96, playerLeft: 0 },
 	{ width: 1280, navWidth: 232, playerHeight: 96, playerLeft: 0 }
 ];
 
@@ -203,9 +204,12 @@ test('keeps navigation and player geometry across breakpoints', async ({ page })
 		.toBe(true);
 	for (const breakpoint of breakpoints) {
 		await page.setViewportSize({ width: breakpoint.width, height: 900 });
-		const navBox = await page.locator('nav.app-nav').boundingBox();
+		const nav = page.locator('nav.app-nav');
+		// The compact-viewport media query updates the rail on a change event.
+		await expect
+			.poll(async () => Math.round((await nav.boundingBox())!.width))
+			.toBe(breakpoint.navWidth);
 		const playerBox = await page.locator('.player').boundingBox();
-		expect(Math.round(navBox!.width)).toBe(breakpoint.navWidth);
 		expect(Math.round(playerBox!.height)).toBe(breakpoint.playerHeight);
 		expect(Math.round(playerBox!.x)).toBe(breakpoint.playerLeft);
 	}
