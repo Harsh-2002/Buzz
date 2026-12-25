@@ -261,6 +261,7 @@ class DevicesStore {
 	private stationHost: StationDeviceHost | null = null;
 	private stationAttempt: StationAttempt | null = null;
 	private stationLeaseEpoch = 0;
+	private heartbeatInFlight = false;
 	private stationDesiredPlaying = false;
 	private stationReport = Promise.resolve(false);
 	private serverClockOffset = 0;
@@ -747,6 +748,9 @@ class DevicesStore {
 		const supportChanged = stationSupport !== this.lastHeartbeatStationSupport;
 		if (!visible && !audible && !this.stationAttempt && !modeChanged && !supportChanged) return;
 		if (!force && !modeChanged && !supportChanged && !this.stationAttempt && Date.now() - this.lastHeartbeatAt < cadence) return;
+		// One heartbeat at a time: a hanging request must not accumulate a new
+		// pending fetch every 5 seconds.
+		if (this.heartbeatInFlight) return;
 		if (!stationSupport || mode === 'party') {
 			this.clearStationAttempt();
 			this.stopStationLease();
@@ -754,6 +758,7 @@ class DevicesStore {
 		this.lastHeartbeatMode = mode;
 		this.lastHeartbeatStationSupport = stationSupport;
 		this.lastHeartbeatAt = Date.now();
+		this.heartbeatInFlight = true;
 		try {
 			const result = await apiHeartbeat(
 				{
@@ -785,6 +790,8 @@ class DevicesStore {
 			// refresh auth and let the next beat retry.
 			if (error instanceof ApiError && error.status === 404) this.noteIdentityLost();
 			else if (error instanceof ApiError && error.status === 401) this.refreshAuthThrottled();
+		} finally {
+			this.heartbeatInFlight = false;
 		}
 	}
 

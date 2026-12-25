@@ -7,7 +7,9 @@
 	import Icon from './Icon.svelte';
 	import { formatDuration } from '#lib/format.ts';
 	import { playlistPicker, playlists } from '#lib/state/playlists.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player, type QueueItem } from '#lib/state/player.svelte.ts';
+	import { network } from '#lib/state/network.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { tick, type Snippet } from 'svelte';
 
@@ -41,14 +43,45 @@
 	// may have moved or the current track advanced.
 	let menuQueue: QueueItem[] | null = null;
 	let menuIndex = -1;
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let partyHost = $derived(Boolean(partySession.room?.host));
+	let partyOnline = $derived(network.online && !session.offline);
+	let queueItems = $derived(partyQueue ? partySession.queueItems : player.queue);
+	let queueIndex = $derived(partyQueue ? partySession.currentIndex : player.index);
+	let personalDisabled = $derived(!partyQueue && actionDisabled);
 
 	// Resolve the menu's entry against the live queue instead of trusting the
 	// offset captured when the menu opened. `-1` means it is gone or is no
 	// longer an upcoming track.
-	let openAt = $derived(openFor ? player.queue.indexOf(openFor) : -1);
-	let openOffset = $derived(openAt > player.index ? openAt - player.index - 1 : -1);
+	let openAt = $derived(openFor ? queueItems.indexOf(openFor) : -1);
+	let openOffset = $derived(openAt > queueIndex ? openAt - queueIndex - 1 : -1);
 
 	const panel = $derived(variant === 'panel');
+
+	function isUnavailable(item: QueueItem): boolean {
+		if (partyQueue) return !item.track || Boolean(item.unavailable) || !partyOnline;
+		return !player.isQueueItemAvailable(item);
+	}
+
+	function unavailableLabel(item: QueueItem): string {
+		if (partyQueue) {
+			return !partyOnline ? 'Connect to play' : 'Not available to your library';
+		}
+		return 'Not downloaded';
+	}
+
+	function canRemove(item: QueueItem): boolean {
+		if (!partyQueue) return !personalDisabled;
+		const room = partySession.room;
+		if (!room) return false;
+		if (room.host) return true;
+		const entry = room.entries.find((candidate) => candidate.id === item.entryId);
+		return Boolean(entry && entry.addedBy === room.you && entry.id !== room.playback.entryId);
+	}
+
+	function queueLen(): number {
+		return queueItems.length;
+	}
 
 	/** Fit the menu to the viewport, clear of the player bar; it scrolls inside. */
 	function positionMenu(): void {
@@ -62,8 +95,8 @@
 			return;
 		}
 		triggerEl = trigger;
-		menuQueue = player.queue;
-		menuIndex = player.index;
+		menuQueue = queueItems;
+		menuIndex = queueIndex;
 		openFor = item;
 		await tick();
 		positionMenu();
@@ -176,8 +209,8 @@
 
 	$effect(() => {
 		if (!openFor) return;
-		const queue = player.queue;
-		const index = player.index;
+		const queue = queueItems;
+		const index = queueIndex;
 		if (index !== menuIndex || !sameQueueOrder(queue, menuQueue)) closeMenu(false);
 	});
 
@@ -192,44 +225,62 @@
 	}
 
 	function playItem(item: QueueItem): void {
+		if (partyQueue) {
+			if (!partySession.canControl || isUnavailable(item) || !item.entryId) return;
+			void partySession.playEntry(item.entryId);
+			return;
+		}
 		if (actionDisabled || !player.isQueueItemAvailable(item)) return;
 		void player.playUpcoming(item);
 	}
 
 	/** Live absolute index of an entry that is still after the current track. */
 	function upcomingAt(item: QueueItem): number | null {
-		const at = player.queue.indexOf(item);
-		return at > player.index ? at : null;
+		const at = queueItems.indexOf(item);
+		return at > queueIndex ? at : null;
 	}
 
 	function moveItem(item: QueueItem, direction: -1 | 1): void {
-		if (actionDisabled) return;
 		const at = upcomingAt(item);
 		if (at === null) return;
 		const target = at + direction;
-		if (target <= player.index || target >= player.queue.length) return;
-		player.move(at, direction);
-		onAnnounce(
-			`Moved ${item.title} to position ${target + 1} of ${player.queue.length}.`
-		);
+		if (target <= queueIndex || target >= queueLen()) return;
+		if (partyQueue) {
+			if (!partyHost) return;
+			void partySession.moveAt(at, direction);
+		} else {
+			if (personalDisabled) return;
+			player.move(at, direction);
+		}
+		onAnnounce(`Moved ${item.title} to position ${target + 1} of ${queueLen()}.`);
 	}
 
 	function moveToTop(item: QueueItem): void {
-		if (actionDisabled) return;
 		const at = upcomingAt(item);
-		if (at === null || at === player.index + 1) return;
-		for (let from = at; from > player.index + 1; from -= 1) {
-			player.move(from, -1);
+		if (at === null || at === queueIndex + 1) return;
+		if (partyQueue) {
+			if (!partyHost || !item.entryId) return;
+			void partySession.moveEntry(item.entryId, queueIndex + 1);
+		} else {
+			if (personalDisabled) return;
+			for (let from = at; from > queueIndex + 1; from -= 1) {
+				player.move(from, -1);
+			}
 		}
-		onAnnounce(`Moved ${item.title} to position ${player.index + 2} of ${player.queue.length}.`);
+		onAnnounce(`Moved ${item.title} to position ${queueIndex + 2} of ${queueLen()}.`);
 	}
 
 	function removeItem(item: QueueItem): void {
-		if (actionDisabled) return;
 		const at = upcomingAt(item);
 		if (at === null) return;
-		const offset = at - player.index - 1;
-		player.removeAt(at);
+		const offset = at - queueIndex - 1;
+		if (partyQueue) {
+			if (!canRemove(item) || !item.entryId) return;
+			void partySession.removeEntry(item.entryId, item.title);
+		} else {
+			if (personalDisabled) return;
+			player.removeAt(at);
+		}
 		focusAfterRemove(offset);
 		onAnnounce(`Removed ${item.title} from the queue.`);
 	}
@@ -276,17 +327,17 @@
 		use:scrollFade
 	>
 		{#each items as item, offset (item)}
-			{@const unavailable = !player.isQueueItemAvailable(item)}
+			{@const unavailable = isUnavailable(item)}
 			<li class:unavailable>
 				<button
 					class="play-row"
 					type="button"
 					aria-label={unavailable
-						? `${item.title}, not downloaded`
+						? `${item.title}, ${unavailableLabel(item).toLowerCase()}`
 						: panel && item.subtitle
 							? `Play ${item.title} by ${item.subtitle}`
 							: `Play ${item.title}`}
-					disabled={unavailable || actionDisabled}
+					disabled={unavailable || (partyQueue ? !partySession.canControl : actionDisabled)}
 					onclick={() => playItem(item)}
 				>
 					{#if !panel}
@@ -300,7 +351,7 @@
 					</span>
 					<span class="main">
 						<span class="title">{item.title}</span>
-						<span class="meta">{unavailable ? 'Not downloaded' : item.subtitle}</span>
+						<span class="meta">{unavailable ? unavailableLabel(item) : item.subtitle}</span>
 					</span>
 					<span class="duration">{item.durationMs ? formatDuration(item.durationMs) : ''}</span>
 				</button>
@@ -311,6 +362,7 @@
 						aria-haspopup="menu"
 						aria-expanded={openFor === item}
 						aria-label={`More options for ${item.title}`}
+						disabled={partyQueue && !partySession.canControl && !partyHost && !canRemove(item)}
 						onclick={(event) => void openMenu(event, item)}
 						onkeydown={(event) => triggerMenu(event, item)}
 					>
@@ -318,29 +370,31 @@
 					</button>
 				{:else}
 					<span class="row-actions">
-						<button
-							class="icon-button"
-							type="button"
-							aria-label={`Move ${item.title} up`}
-							disabled={offset === 0 || actionDisabled}
-							onclick={() => moveItem(item, -1)}
-						>
-							<Icon name="chevron-up" size={18} />
-						</button>
-						<button
-							class="icon-button"
-							type="button"
-							aria-label={`Move ${item.title} down`}
-							disabled={offset === items.length - 1 || actionDisabled}
-							onclick={() => moveItem(item, 1)}
-						>
-							<Icon name="chevron-down" size={18} />
-						</button>
+						{#if !partyQueue || partyHost}
+							<button
+								class="icon-button move"
+								type="button"
+								aria-label={`Move ${item.title} up`}
+								disabled={offset === 0 || personalDisabled || (partyQueue && !partyHost)}
+								onclick={() => moveItem(item, -1)}
+							>
+								<Icon name="chevron-up" size={18} />
+							</button>
+							<button
+								class="icon-button move"
+								type="button"
+								aria-label={`Move ${item.title} down`}
+								disabled={offset === items.length - 1 || personalDisabled || (partyQueue && !partyHost)}
+								onclick={() => moveItem(item, 1)}
+							>
+								<Icon name="chevron-down" size={18} />
+							</button>
+						{/if}
 						<button
 							class="icon-button remove"
 							type="button"
 							aria-label={`Remove ${item.title} from queue`}
-							disabled={actionDisabled}
+							disabled={!canRemove(item)}
 							onclick={() => removeItem(item)}
 						>
 							<Icon name="close" size={18} />
@@ -378,43 +432,47 @@
 					class="menu-item"
 					type="button"
 					role="menuitem"
-					disabled={actionDisabled || openAt < 0 || !player.isQueueItemAvailable(menuItem)}
+					disabled={partyQueue
+						? !partySession.canControl || isUnavailable(menuItem)
+						: actionDisabled || openAt < 0 || !player.isQueueItemAvailable(menuItem)}
 					onclick={() => choose(menuItem, playItem, true)}
 				>
 					<Icon name="play" size={18} filled /> Play
 				</button>
+				{#if !partyQueue || partyHost}
+					<button
+						class="menu-item"
+						type="button"
+						role="menuitem"
+						disabled={openOffset <= 0 || personalDisabled}
+						onclick={() => choose(menuItem, (item) => moveItem(item, -1), true)}
+					>
+						<Icon name="chevron-up" size={18} /> Move up
+					</button>
+					<button
+						class="menu-item"
+						type="button"
+						role="menuitem"
+						disabled={openOffset < 0 || openAt >= queueLen() - 1 || personalDisabled}
+						onclick={() => choose(menuItem, (item) => moveItem(item, 1), true)}
+					>
+						<Icon name="chevron-down" size={18} /> Move down
+					</button>
+					<button
+						class="menu-item"
+						type="button"
+						role="menuitem"
+						disabled={openOffset <= 0 || personalDisabled}
+						onclick={() => choose(menuItem, moveToTop, true)}
+					>
+						<Icon name="chevron-up" size={18} /> Move to top
+					</button>
+				{/if}
 				<button
 					class="menu-item"
 					type="button"
 					role="menuitem"
-					disabled={actionDisabled || openOffset <= 0}
-					onclick={() => choose(menuItem, (item) => moveItem(item, -1), true)}
-				>
-					<Icon name="chevron-up" size={18} /> Move up
-				</button>
-				<button
-					class="menu-item"
-					type="button"
-					role="menuitem"
-					disabled={actionDisabled || openOffset < 0 || openAt >= player.queue.length - 1}
-					onclick={() => choose(menuItem, (item) => moveItem(item, 1), true)}
-				>
-					<Icon name="chevron-down" size={18} /> Move down
-				</button>
-				<button
-					class="menu-item"
-					type="button"
-					role="menuitem"
-					disabled={actionDisabled || openOffset <= 0}
-					onclick={() => choose(menuItem, moveToTop, true)}
-				>
-					<Icon name="chevron-up" size={18} /> Move to top
-				</button>
-				<button
-					class="menu-item"
-					type="button"
-					role="menuitem"
-					disabled={actionDisabled || openAt < 0}
+					disabled={partyQueue ? !canRemove(menuItem) : actionDisabled || openAt < 0}
 					onclick={() => choose(menuItem, removeItem, false)}
 				>
 					<Icon name="close" size={18} /> Remove from queue
@@ -713,8 +771,9 @@
 			grid-row: 1;
 		}
 
-		.row-actions .icon-button:first-child,
-		.row-actions .icon-button:nth-child(2) {
+		/* Phones hide reordering, but Remove stays visible even when it is
+		   the only action a member has (their own song). */
+		.row-actions .icon-button.move {
 			display: none;
 		}
 	}

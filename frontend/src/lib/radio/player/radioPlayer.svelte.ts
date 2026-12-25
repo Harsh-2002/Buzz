@@ -192,6 +192,8 @@ export class RadioPlayer {
 	private feedbackObservedMs = 0;
 	private feedbackJoinedEarly = false;
 	private feedbackStopped = false;
+	private feedbackInFlight = false;
+	private pausedAtMs = 0;
 
 	constructor(deps: PlayerDeps) {
 		this.deps = deps;
@@ -349,6 +351,9 @@ export class RadioPlayer {
 		this.needsReanchor = false;
 		this.retryCount = 0;
 		this.stallSince = 0;
+		this.mp3ClockReady = false;
+		this.lastDriftReportMs = 0;
+		this.pausedAtMs = 0;
 
 		if (this.audio) {
 			this.suppressPause = true;
@@ -437,6 +442,15 @@ export class RadioPlayer {
 				void this.reconnect('resume');
 				return;
 			}
+			if (this.transport !== 'mp3' && this.pausedAtMs && Date.now() - this.pausedAtMs > 5_000) {
+				// The old HLS buffer/lease may be outside the live window or
+				// expired after a longer pause: rejoin fresh instead of resuming stale edge.
+				this.session = null;
+				this.negotiatedAt = 0;
+				this.pausedAtMs = 0;
+				void this.negotiateAndStart();
+				return;
+			}
 			if (this.transport === 'aac-mse' && !this.hls) {
 				void this.reconnect('resume');
 				return;
@@ -459,6 +473,7 @@ export class RadioPlayer {
 		this.wantPlay = false;
 		this.resumeOnReturn = false;
 		this.clearRetry();
+		this.pausedAtMs = Date.now();
 		if (!this.audio) return;
 		const wasPlaying = this.playing;
 		this.audio.pause();
@@ -589,6 +604,10 @@ export class RadioPlayer {
 				enableEmsgMetadataCues: false,
 				enableDateRangeMetadataCues: false,
 				lowLatencyMode: false,
+				// A live HLS MediaSource has no finite duration. Without this,
+				// hls.js can hit the playlist's last segment and "end" at a
+				// track seam, replaying the tail on retry.
+				liveDurationInfinity: true,
 				liveSyncDuration: LIVE_EDGE_MARGIN_SECONDS,
 				maxBufferLength: 15,
 				backBufferLength: 30
@@ -917,6 +936,7 @@ export class RadioPlayer {
 		this.hasStarted = true;
 		this.wantPlay = true;
 		this.status = 'playing';
+		this.pausedAtMs = 0;
 		this.setPresence(true);
 		this.errorMessage = '';
 		this.retryCount = 0;
@@ -975,6 +995,15 @@ export class RadioPlayer {
 		this.updatePosition();
 		this.flushFeedback(false);
 		if (this.recoverNativeInterruption('ended')) return;
+		if (this.session && this.session.transport !== 'mp3') {
+			// Do not reload the same expired/stale HLS edge; re-negotiate a
+			// fresh lease and live target instead.
+			this.session = null;
+			this.negotiatedAt = 0;
+			this.status = 'reconnecting';
+			void this.negotiateAndStart();
+			return;
+		}
 		this.status = 'reconnecting';
 		this.scheduleRetry('ended');
 	};
@@ -1055,6 +1084,7 @@ export class RadioPlayer {
 		this.updatePosition();
 		if (this.audio && !this.audio.paused && !this.audio.ended && this.status === 'playing') {
 			this.setPresence(true);
+			this.startHeartbeat();
 		}
 	};
 
@@ -1109,6 +1139,16 @@ export class RadioPlayer {
 			return;
 		}
 
+		if (this.session.transport === 'mp3' && this.retryCount < 2) {
+			// A 409/410 busy/expired handle (or a media error after reconnect)
+			// needs a fresh handle, not the permanent transport-error state.
+			this.retryCount += 1;
+			this.session = null;
+			this.negotiatedAt = 0;
+			this.status = 'reconnecting';
+			void this.negotiateAndStart(['mp3']);
+			return;
+		}
 		this.status = 'error';
 		this.errorMessage = 'Audio playback failed. Press play to retry.';
 	}
@@ -1125,6 +1165,10 @@ export class RadioPlayer {
 			});
 		}
 		if (!data.fatal) return;
+		if (data.response?.code === 429) {
+			this.scheduleRetry('hls-rate-limit', 5_000);
+			return;
+		}
 		if (data.type === 'networkError') {
 			if (data.response?.code === 410) {
 				this.reset();
@@ -1427,6 +1471,7 @@ export class RadioPlayer {
 		const handle = this.feedbackHandle;
 		if (!slotId || !handle || this.feedbackStopped) return;
 		if (this.feedbackSlotId !== slotId) return;
+		if (this.feedbackInFlight && !final) return;
 
 		const position = clamp(
 			Math.max(this.feedbackLastSentMs, Math.floor(this.feedbackObservedMs), 0),
@@ -1439,6 +1484,7 @@ export class RadioPlayer {
 		this.feedbackSeq += 1;
 		this.feedbackLastSentMs = position;
 
+		this.feedbackInFlight = true;
 		void this.deps.api
 			.sendFeedback(
 				slotId,
@@ -1456,7 +1502,10 @@ export class RadioPlayer {
 				this.feedbackStopped = true;
 				this.logPlayback('info', 'feedback.already-tracked');
 			})
-			.catch((error: unknown) => this.handleFeedbackError(error, slotId));
+			.catch((error: unknown) => this.handleFeedbackError(error, slotId))
+			.finally(() => {
+				this.feedbackInFlight = false;
+			});
 	}
 
 	private flushFeedback(keepalive: boolean): void {
@@ -1473,6 +1522,7 @@ export class RadioPlayer {
 		this.feedbackObservedMs = 0;
 		this.feedbackJoinedEarly = false;
 		this.feedbackStopped = false;
+		this.feedbackInFlight = false;
 	}
 
 	private handleFeedbackError(error: unknown, slotId: string): void {

@@ -321,10 +321,11 @@ func TestJamMemberPlaybackControl(t *testing.T) {
 	}, 401, "unauthenticated")
 }
 
-// A reorder or a playback pick must not move a played copy back into the
-// waiting region next to its twin: the duplicate rule is about the waiting
-// queue, not only about adds. (Found by the tear race hunt.)
-func TestJamDuplicateWaitingGuards(t *testing.T) {
+// Duplicates are preserved as separate entries once they are in the queue.
+// Only the one-click single add refuses a current-or-waiting duplicate; a
+// reorder, a playback pick, an ended advance, a seed and a batch never fail
+// because two entries share a track.
+func TestJamDuplicateWaitingPreserved(t *testing.T) {
 	e := newGuestEnv(t, guestEnvOptions{})
 	host := e.host()
 	created, roomPath := e.createGuestRoom(host, nil)
@@ -340,7 +341,7 @@ func TestJamDuplicateWaitingGuards(t *testing.T) {
 	}, 200, ""))
 
 	// Move the current song behind the next one, then queue that next song
-	// again: it sits behind the current entry, so the add is legal.
+	// again: it sits behind the current entry, so the single add is legal.
 	room = decodeInto[partySnapshot](t, e.expect(host, http.MethodPut, roomPath+"/queue/"+entryA+"/position", map[string]any{
 		"revision": room.Revision, "index": 1,
 	}, 200, ""))
@@ -350,33 +351,44 @@ func TestJamDuplicateWaitingGuards(t *testing.T) {
 		t.Fatalf("entries = %+v", room.Entries)
 	}
 
-	// Reordering the first B next to its twin would leave two copies of B
-	// waiting behind A: refused, and nothing moves.
-	e.expect(host, http.MethodPut, roomPath+"/queue/"+entryB+"/position", map[string]any{
+	// Reordering the first B next to its twin succeeds and preserves both.
+	room = decodeInto[partySnapshot](t, e.expect(host, http.MethodPut, roomPath+"/queue/"+entryB+"/position", map[string]any{
 		"revision": room.Revision, "index": 1,
-	}, 409, "conflict")
-	if view := e.hostView(host, roomPath); view.Revision != room.Revision || view.Entries[0].ID != entryB {
-		t.Fatalf("refused reorder changed the room: %+v", view)
+	}, 200, ""))
+	if len(room.Entries) != 3 || room.Entries[1].ID != entryB {
+		t.Fatalf("reorder with duplicate = %+v", room.Entries)
 	}
 
-	// Picking the first B as current would put B, A, B at/after current:
-	// refused for a member and for a guest alike.
-	e.expect(host, http.MethodPut, roomPath+"/playback", map[string]any{
+	// Picking the first B as current succeeds despite B also waiting behind A.
+	room = decodeInto[partySnapshot](t, e.expect(host, http.MethodPut, roomPath+"/playback", map[string]any{
 		"entryId": entryB, "playing": true, "positionMs": 0, "revision": room.Revision,
-	}, 409, "conflict")
-	guestView := e.guestView(guest, roomPath)
-	e.expect(guest, http.MethodPut, roomPath+"/guest/playback", map[string]any{
-		"entryId": entryB, "playing": true, "positionMs": 0, "revision": guestView.Revision,
-	}, 409, "conflict")
-
-	// A reorder that keeps the waiting region duplicate-free still works:
-	// move the current A to the end.
-	room = decodeInto[partySnapshot](t, e.expect(host, http.MethodPut, roomPath+"/queue/"+entryA+"/position", map[string]any{
-		"revision": room.Revision, "index": 2,
 	}, 200, ""))
-	_ = secondB
-	if room.Playback.EntryID == nil || *room.Playback.EntryID != entryA || room.Entries[2].ID != entryA {
-		t.Fatalf("valid reorder = %+v / %v", room.Playback, jamEntryIDs(room.Entries))
+	if room.Playback.EntryID == nil || *room.Playback.EntryID != entryB {
+		t.Fatalf("pick with duplicate = %+v", room.Playback)
+	}
+	// Guests may pick and advance duplicates too.
+	guestView := e.guestView(guest, roomPath)
+	guestView = decodeInto[guestSnapshot](t, e.expect(guest, http.MethodPut, roomPath+"/guest/playback", map[string]any{
+		"entryId": entryB, "playing": true, "positionMs": 0, "revision": guestView.Revision,
+	}, 200, ""))
+	if guestView.Playback.EntryID == nil || *guestView.Playback.EntryID != entryB {
+		t.Fatalf("guest pick with duplicate = %+v", guestView.Playback)
+	}
+	advanced := decodeInto[guestSnapshot](t, e.expect(guest, http.MethodPut, roomPath+"/guest/playback", map[string]any{
+		"entryId": entryB, "playing": true, "positionMs": 0, "ended": true, "revision": guestView.Revision,
+	}, 200, ""))
+	if advanced.Playback.EntryID == nil || *advanced.Playback.EntryID != secondB || !advanced.Playback.Playing {
+		t.Fatalf("ended advance with duplicate = %+v", advanced.Playback)
+	}
+
+	// A batch replace accepts duplicate track IDs as separate entries too.
+	replaced := decodeInto[partySnapshot](t, e.expect(host, http.MethodPost, roomPath+"/queue/batch", map[string]any{
+		"mode": "replace", "trackIds": []string{trackA, trackA}, "revision": advanced.Revision,
+		"currentIndex": 0, "playing": true, "positionMs": 0,
+	}, 200, ""))
+	if len(replaced.Entries) != 2 || replaced.Entries[0].Track == nil || replaced.Entries[1].Track == nil ||
+		replaced.Entries[0].ID == replaced.Entries[1].ID {
+		t.Fatalf("batch duplicate entries = %+v", replaced.Entries)
 	}
 }
 

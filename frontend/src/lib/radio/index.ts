@@ -56,6 +56,18 @@ export function toggleRadioPlayback(listener?: symbol): boolean {
 	radio.player.toggle();
 	return true;
 }
+/**
+ * Hand an already-playing station output to a party listener without
+ * restarting the stream. Only an unowned station attachment can be adopted;
+ * another listener's stream is never stolen.
+ */
+export function adoptRadioPlayback(listener: symbol): boolean {
+	if (!attachment || !radio.player.audioElement) return false;
+	if (owner === listener) return true;
+	if (owner !== undefined) return false;
+	owner = listener;
+	return true;
+}
 
 /** Stop locally before Music sets a new source. This does not stop the station. */
 export function stopRadioPlayback(listener?: symbol): void {

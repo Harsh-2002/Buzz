@@ -698,43 +698,39 @@ test.describe('touch and reduced motion', () => {
 
 test.describe('party lease', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
-
-	test('keeps shuffle, repeat, seek, and personal transport inert while volume stays live', async ({
+	test('shares transport and seek with the party while shuffle, repeat and personal queue modes stay inert', async ({
 		page
 	}) => {
 		await signIn(page);
 		await playAlbum(page);
 		const { roomId } = await leaseToPartyRoom(page);
 		await page.goto(`/party?room=${roomId}`);
-		await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
-		await page.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(page.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await expect(page.locator('.party-hub')).toBeVisible();
 		const bar = playerBar(page);
+		await expect(bar.locator('.title')).not.toHaveText('Nothing playing');
+		// Tapping play starts this device's listener without changing the anchor.
+		await bar.locator('.play').click();
+		await expect
+			.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => !audio.paused))
+			.toBe(true);
 		const shuffle = bar.getByRole('button', { name: 'Shuffle', exact: true });
 		const repeat = bar.getByRole('button', { name: 'Repeat: off', exact: true });
 		const mute = bar.getByRole('button', { name: 'Mute', exact: true });
 		await expect(shuffle).toBeDisabled();
 		await expect(repeat).toBeDisabled();
-		// Volume and mute change only the local output of the shared element.
+		// Volume, mute and seek act on the live shared player locally / on the anchor.
 		await expect(mute).toBeEnabled();
 		await expect(bar.getByRole('slider', { name: 'Volume', exact: true })).toBeEnabled();
-		await expect(bar.getByRole('slider', { name: 'Seek', exact: true })).toBeDisabled();
-
-		// Personal play is disabled while the Party lease owns playback.
-		const play = bar.locator('.play');
-		await expect(play).toBeDisabled();
-		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentSrc)).not.toBe(
-			''
+		await expect(bar.getByRole('slider', { name: 'Seek', exact: true })).toBeEnabled();
+		await expect(bar.locator('.play')).toBeEnabled();
+		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.currentSrc)).toContain(
+			'/api/v1/party/rooms/'
 		);
-		expect(await page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(false);
-
 		await shuffle.click({ force: true });
 		await page.waitForTimeout(200);
 		await expect(shuffle).toHaveAttribute('aria-pressed', 'false');
 		expect(await page.evaluate(() => localStorage.getItem('music.shuffle'))).not.toBe('true');
-
-		// The M shortcut stays live during the lease.
+		// The M shortcut stays live during the room.
 		await page.keyboard.press('m');
 		await expect
 			.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.muted))
@@ -744,7 +740,6 @@ test.describe('party lease', () => {
 		await expect
 			.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => audio.muted))
 			.toBe(false);
-
 		await bar.getByLabel('More player options', { exact: true }).click();
 		const menu = page.getByRole('menu', { name: 'Player options' });
 		await expect(menu).toBeVisible();
@@ -753,10 +748,10 @@ test.describe('party lease', () => {
 			menu.getByRole('menuitemcheckbox', { name: 'Autoplay continuation', exact: true })
 		).toBeDisabled();
 		await expect(menu.getByRole('menuitem', { name: 'Open queue', exact: true })).toBeVisible();
+		await expect(menu.getByRole('menuitem', { name: 'Party room', exact: true })).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(menu).toBeHidden();
 	});
-
 	test('a member controls room volume and mute, and the setting survives leaving the room', async ({
 		browser,
 		baseURL
@@ -775,24 +770,27 @@ test.describe('party lease', () => {
 			await signInRequest(member.request, origin, e2eSecondUsername, e2eSecondPassword);
 			await memberPage.goto('/');
 			await expect(memberPage.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
-			await memberPage.goto(`/party?room=${roomId}#${invite}`);
-			await expect(
-				memberPage.getByRole('button', { name: 'Join this party', exact: true })
-			).toBeVisible();
-			await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-			await expect(memberPage.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
-
-			// A pre-listen volume survives lease acquisition and reaches room audio.
-			const bar = playerBar(memberPage);
-			const volume = bar.getByRole('slider', { name: 'Volume', exact: true });
-			await expect(volume).toBeEnabled();
+			// A pre-listen volume lives in storage and is applied to room audio.
+			let bar = playerBar(memberPage);
+			let volume = bar.getByRole('slider', { name: 'Volume', exact: true });
 			await volume.evaluate((element) => {
 				const input = element as HTMLInputElement;
 				input.value = '35';
 				input.dispatchEvent(new Event('input', { bubbles: true }));
 			});
-			await memberPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-			await expect(memberPage.locator('.listen [role="status"]')).toHaveText('Listening');
+			await expect.poll(() => memberPage.evaluate(() => localStorage.getItem('music.volume'))).toBe(
+				'0.35'
+			);
+			await memberPage.goto(`/party?room=${roomId}#${invite}`);
+			await expect(
+				memberPage.getByRole('button', { name: 'Join this party', exact: true })
+			).toBeVisible();
+			await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
+			await memberPage.waitForURL('**/now-playing');
+			await expect(
+				memberPage.getByRole('button', { name: 'Listen on this device', exact: true })
+			).toHaveCount(0);
+			// The join gesture starts this member's own room audio.
 			await expect
 				.poll(() =>
 					memberPage.locator('audio').evaluate((audio: HTMLAudioElement) => !audio.paused)
@@ -805,8 +803,9 @@ test.describe('party lease', () => {
 						.evaluate((audio: HTMLAudioElement) => Number(audio.volume.toFixed(2)))
 				)
 				.toBe(0.35);
-
-			await expect(bar.getByRole('button', { name: 'Mute', exact: true })).toBeEnabled();
+			bar = playerBar(memberPage);
+			volume = bar.getByRole('slider', { name: 'Volume', exact: true });
+			await expect(volume).toBeEnabled();
 			await volume.evaluate((element) => {
 				const input = element as HTMLInputElement;
 				input.value = '42';
@@ -823,7 +822,6 @@ test.describe('party lease', () => {
 				await memberPage.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)
 			).toBe(false);
 			expect(await memberPage.evaluate(() => localStorage.getItem('music.volume'))).toBe('0.42');
-
 			// Room audio follows mute without stopping the room stream.
 			await volume.focus();
 			await memberPage.keyboard.press('m');
@@ -836,9 +834,17 @@ test.describe('party lease', () => {
 				await memberPage.locator('audio').evaluate((audio: HTMLAudioElement) => audio.paused)
 			).toBe(false);
 			expect(await memberPage.evaluate(() => localStorage.getItem('music.muted'))).toBe('true');
-
-			// Leaving the room releases the lease without losing the setting.
-			await memberPage.getByRole('button', { name: 'Stop listening', exact: true }).click();
+			// Leave the room: the lease ends and the local settings remain.
+			await memberPage.evaluate(() => {
+				const link = document.createElement('a');
+				link.href = '/party';
+				document.body.append(link);
+				link.click();
+			});
+			await expect(memberPage.locator('.party-hub')).toBeVisible();
+			await memberPage.getByRole('button', { name: 'Leave party' }).click();
+			await memberPage.getByRole('button', { name: 'Leave party', exact: true }).last().click();
+			await expect(memberPage.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 			await expect
 				.poll(() =>
 					memberPage.locator('audio').evaluate((audio: HTMLAudioElement) => audio.muted)
@@ -853,7 +859,6 @@ test.describe('party lease', () => {
 				.toBe(0.42);
 			await expect(bar.getByRole('button', { name: 'Unmute', exact: true })).toBeVisible();
 			await expect(volume).toHaveValue('42');
-
 			await bar.getByRole('button', { name: 'Unmute', exact: true }).click();
 			await expect
 				.poll(() =>
@@ -873,7 +878,6 @@ test.describe('party lease', () => {
 		}
 	});
 });
-
 test.describe('whole bar opens Now Playing', () => {
 	test.use({ viewport: { width: 1440, height: 900 } });
 

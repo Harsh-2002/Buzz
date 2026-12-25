@@ -174,9 +174,8 @@ test('host opens a guest room, shares the link once, and manages a guest', async
 	const host = await openHost(browser, baseURL);
 	const guest = await newGuest(browser, baseURL);
 	try {
-		// Every party starts private; its Invite sheet opens by itself.
+		// Every party starts private; the hub's Invite card is always shown.
 		await startParty(host.page, 'Garden party');
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
 		const panel = host.page.locator('[data-guest-panel]');
 		await expect(panel.locator('[data-guest-status]')).toContainText('Only the party link works right now');
 		// The guest link is turned on here: the acknowledgement is required, and
@@ -209,11 +208,7 @@ test('host opens a guest room, shares the link once, and manages a guest', async
 
 		// Phone listening defaults on with the link: no speaker hint for the host.
 		await expect(host.page.getByText(/Guests hear the music from this device/)).toHaveCount(0);
-		await host.page.keyboard.press('Escape');
-		await host.page.getByText('Party settings').click();
-		await expect(host.page.getByText('When off, only you can add to the queue.')).toBeVisible();
 		await expect(host.page.getByRole('switch', { name: 'Members can add songs' })).toBeEnabled();
-		await host.page.keyboard.press('Escape');
 
 		// The guest joins in a separate browser context with no Jellyfin login.
 		await guest.page.goto(guestUrl);
@@ -228,9 +223,7 @@ test('host opens a guest room, shares the link once, and manages a guest', async
 		await expect(guest.page.locator('[data-guest-audio]')).toHaveCount(1);
 
 		// The host sees the guest, badged, with a count, and only a Remove action.
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
 		await expect(panel.locator('[data-guest-count]')).toHaveText('1 of 6 guests');
-		await host.page.keyboard.press('Escape');
 		const member = host.page.locator('.member', { hasText: 'Sam' });
 		await expect(member.locator('.tag--guest')).toHaveText('Guest');
 		await expect(member.getByRole('button', { name: 'Make host' })).toHaveCount(0);
@@ -252,7 +245,6 @@ test('host opens a guest room, shares the link once, and manages a guest', async
 		await expect(host.page.locator('.confirm bdi')).toHaveText('Sam');
 		await member.getByRole('button', { name: 'Remove', exact: true }).last().click();
 		await expect(guest.page.getByRole('heading', { level: 1, name: 'You were removed' })).toBeVisible();
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
 		await expect(panel.locator('[data-guest-count]')).toHaveText('0 of 6 guests');
 		await guest.page.reload();
 		await expect(guest.page.getByRole('heading', { level: 1, name: 'You were removed' })).toBeVisible();
@@ -271,12 +263,20 @@ test('a signed-in member in a public room has their own audio and can add songs'
 		const created = await createGuestRoom(host, 'Mixed room');
 		await member.page.goto(`/party?room=${created.roomId}#${created.invite}`);
 		await member.page.getByRole('button', { name: 'Join this party' }).click();
+		await expect(member.page.locator('.party-hub')).toBeVisible();
 		await expect(member.page.getByRole('heading', { level: 1, name: 'Mixed room' })).toBeVisible();
-		// Members of a public room add songs and listen on this device once one plays.
-		await expect(member.page.getByRole('button', { name: 'Add songs' }).first()).toBeVisible();
+		// Members of a public room use the normal library to add songs.
 		await expect(member.page.getByText('Audio plays from the host’s speaker.')).toHaveCount(0);
-		await member.page.getByRole('button', { name: 'Add songs' }).first().click();
-		await expect(member.page.getByLabel('Search your library')).toBeVisible();
+		await member.page.evaluate(() => {
+			const link = document.createElement('a');
+			link.href = '/album/alb-1';
+			document.body.append(link);
+			link.click();
+		});
+		await member.page.waitForURL('**/album/alb-1');
+		await member.page.getByLabel('More options for Glass Meridian').click();
+		await member.page.getByRole('menuitem', { name: 'Add to queue' }).click();
+		await expect.poll(async () => (await room(host, created.roomId)).entries.length).toBe(1);
 	} finally {
 		await closeAll(host, member);
 	}
@@ -290,7 +290,7 @@ test('host rotates the link, makes the room private, and makes it public again',
 	try {
 		const created = await createGuestRoom(host, 'Rotating room');
 		await host.page.goto(`/party?room=${created.roomId}`);
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		const panel = host.page.locator('[data-guest-panel]');
 		await expect(panel).toBeVisible();
 		// A reload never shows the link again: it was shown once.
@@ -353,7 +353,7 @@ test('an expired link is shown to the host and a room ending reaches guests', as
 		const created = await createGuestRoom(host, 'Short room');
 		await host.page.clock.install({ time: new Date() });
 		await host.page.goto(`/party?room=${created.roomId}`);
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		const panel = host.page.locator('[data-guest-panel]');
 		await expect(panel.locator('[data-guest-status]')).toContainText('Anyone with the link can join');
 		// 3 hours later the 2 hour link has passed its expiry.
@@ -653,9 +653,12 @@ test('a signed-in member who opens a public link joins as a member, after confir
 		await expect(member.page.locator('.app-nav')).toBeVisible();
 		await expect(member.page.locator('audio')).toBeAttached();
 		await member.page.getByRole('button', { name: 'Join this party' }).click();
-		await expect(member.page.getByRole('heading', { level: 1, name: 'Both ways' })).toBeVisible();
-		// A member of a public room has their own Listen control.
-		await expect(member.page.getByRole('button', { name: 'Listen on this device' })).toBeVisible();
+		await member.page.waitForURL('**/now-playing');
+		await expect(member.page.locator('.title-frame h2')).toHaveText('Glass Meridian');
+		// The join gesture starts this member's own room audio.
+		await expect.poll(async () =>
+			member.page.evaluate(() => document.querySelector('audio')?.getAttribute('src') ?? '')
+		).toContain(`/api/v1/party/rooms/${created.roomId}/`);
 		const snap = await room(host, created.roomId);
 		const me = snap.members.find(
 			(item: { kind?: string; name?: string }) => item.kind === 'member' && item.name !== 'Demo A'
@@ -721,7 +724,9 @@ test('online dots follow guests through presence events without a read for every
 			}
 		});
 		await host.page.goto(`/party?room=${created.roomId}`);
-		await expect(host.page.getByRole('heading', { level: 2, name: 'People' })).toBeVisible();
+		await expect(
+			host.page.getByRole('heading', { level: 2, name: 'People', exact: true })
+		).toBeVisible();
 		await joinAsGuest(guest.page, created.guestUrl, 'Pia');
 		const row = host.page.locator('.member', { hasText: 'Pia' });
 		await expect(row.locator('.presence')).toHaveText('Here');
@@ -1438,13 +1443,11 @@ test('the host’s one-time link goes away when its view closes, when it expires
 		expect(await card.getByLabel('Link to share').inputValue()).toContain('pg_');
 
 		// Leaving the Party view drops the secret; coming back does not show it.
-		await host.page.keyboard.press('Escape');
 		await host.page.getByRole('link', { name: 'Library' }).first().click();
 		await expect(host.page).toHaveURL(/\/library/);
 		await host.page.goBack();
 		await expect(host.page.getByRole('heading', { level: 1, name: 'Fleeting link' })).toBeVisible();
 		await expect(host.page.locator('[data-guest-link-card]')).toHaveCount(0);
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
 		await expect(host.page.getByText('The link is shown once. Create a new link to share it again.')).toBeVisible();
 
 		// A new link is shown again, and disappears at its expiry without a click.

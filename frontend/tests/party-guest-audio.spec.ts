@@ -195,7 +195,7 @@ test('the host switch defaults on and controls the guest control live', async ({
 		await expect.poll(async () => (await audioState(guest.page))?.paused).toBe(false);
 
 		await host.page.goto(`/party?room=${roomId}`);
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		const panel = host.page.locator('[data-guest-panel]');
 		await expect(panel).toBeVisible();
 		const toggle = panel.getByRole('switch', { name: 'Listen on their phones' });

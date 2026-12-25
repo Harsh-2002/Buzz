@@ -181,7 +181,7 @@ await withServer({ partyRateLimit: false }, async ({ base, userA }) => {
 	assert.equal(member.status, 201);
 	assert.deepEqual(keys(member.json), ['invite', 'room']);
 	assert.deepEqual(keys(member.json.room), [
-		'entries', 'host', 'id', 'limits', 'members', 'name', 'playback', 'radioListeningAllowed',
+		'context', 'entries', 'host', 'id', 'limits', 'members', 'name', 'playback', 'radioListeningAllowed',
 		'revision', 'settings', 'source', 'visibility', 'you'
 	]);
 	assert.equal(member.json.room.source, 'queue');
@@ -247,7 +247,7 @@ await withServer({ partyRateLimit: false }, async ({ base, userA }) => {
 	const anon = new Browser(base);
 	const caps = await anon.request('GET', '/api/v1/party/capabilities');
 	assert.deepEqual(caps.json, {
-		guestRooms: true, guestAudio: { host: true, room: true, service: false }, maxGuests: 6, maxEntries: 50,
+		guestRooms: true, guestAudio: { host: true, room: true, service: false }, maxGuests: 6, maxEntries: 500,
 		minGuestLinkMinutes: 15, guestLinkMinutes: 120, maxGuestLinkMinutes: 240
 	});
 	const host = await new Browser(base).login(userA);
@@ -276,6 +276,7 @@ await withServer({ partyRateLimit: false }, async ({ base, userA }) => {
 	assert.equal(room.name, 'Listening room');
 	assert.equal(room.visibility, 'public');
 	assert.equal(room.settings.membersCanAdd, true);
+	assert.equal(room.settings.membersCanControl, true);
 	assert.equal(room.members.length, 1);
 	assert.equal(room.members[0].kind, 'member');
 	assert.deepEqual(keys(room.guest), ['expiresAt', 'joined', 'max']);
@@ -337,7 +338,7 @@ await withServer({ partyRateLimit: false }, async ({ base, userA, userB }) => {
 	const snapshot = await guest.request('GET', `${path}/guest`);
 	assert.equal(snapshot.status, 200);
 	assert.deepEqual(keys(snapshot.json), [
-		'entries', 'guestAudio', 'id', 'limits', 'members', 'name', 'playback', 'radioListeningAllowed',
+		'entries', 'guestAudio', 'id', 'limits', 'members', 'name', 'permissions', 'playback', 'radioListeningAllowed',
 		'revision', 'source', 'visibility', 'you'
 	]);
 	assert.equal(snapshot.json.visibility, 'public');
@@ -346,7 +347,8 @@ await withServer({ partyRateLimit: false }, async ({ base, userA, userB }) => {
 	assert.equal(snapshot.json.members[0].host, true);
 	assert.equal(snapshot.json.entries[0].title, entry.track.title);
 	assert.equal(snapshot.json.entries[0].id, entry.id);
-	assert.deepEqual(snapshot.json.limits, { members: 8, guests: 6, entries: 50 });
+	assert.deepEqual(snapshot.json.limits, { members: 8, guests: 6, entries: 500 });
+	assert.deepEqual(snapshot.json.permissions, { add: true, controlPlayback: true });
 	// The guest sees who is in the room: the host, the member who joined, itself.
 	assert.deepEqual(snapshot.json.members.map((member) => [member.name, member.kind]), [['Listener', 'member'], ['Listener', 'member'], ['Sam', 'guest']]);
 	assert.deepEqual(snapshot.json.guestAudio, { enabled: true, mode: 'room', message: 'You can listen on this phone.' });
@@ -1468,4 +1470,223 @@ await withServer({}, async ({ base, userA }) => {
 	const limited = await guest.request('GET', `${created.path}/guest/search?q=glass`);
 	assertError(limited, 429, 'rate_limited');
 	assert.equal(limited.headers.get('retry-after'), '10');
+});
+
+// 21. Atomic create seeding, member play context privacy and radio seeds.
+await withServer({ partyRateLimit: false, partyRadioEnabled: true }, async ({ base, userA, userB }) => {
+	const host = await new Browser(base).login(userA);
+	const created = await host.request('POST', ROOMS, {
+		body: {
+			name: 'Seeded',
+			visibility: 'public',
+			guestAcknowledgement: true,
+			queue: {
+				trackIds: ['trk-101', 'trk-102', 'trk-101'],
+				currentIndex: 1,
+				positionMs: 1200,
+				playing: true,
+				context: { kind: 'playlist', id: 'pl-1', title: 'Road mix', href: '/playlist/pl-1' }
+			}
+		}
+	});
+	assert.equal(created.status, 201, created.text);
+	const room = created.json.room;
+	assert.equal(room.entries.length, 3);
+	assert.notEqual(room.entries[0].id, room.entries[1].id);
+	assert.notEqual(room.entries[1].id, room.entries[2].id);
+	for (const [index, entry] of room.entries.entries()) {
+		assert.equal(entry.track?.id, index === 1 ? 'trk-102' : 'trk-101');
+		assert.equal(entry.addedBy, room.you);
+		assert.equal(entry.addedByName, 'Demo A');
+	}
+	assert.deepEqual(room.context, { kind: 'playlist', id: 'pl-1', title: 'Road mix', href: '/playlist/pl-1' });
+	assert.equal(room.playback.entryId, room.entries[1].id);
+	assert.equal(room.playback.playing, true);
+	assert.equal(room.settings.membersCanControl, true);
+	assert.equal(room.limits.entries, 500);
+
+	// Invalid seeds create nothing.
+	const path = `${ROOMS}/${room.id}`;
+	assertError(await host.request('POST', ROOMS, {
+		body: { queue: { trackIds: ['trk_nope'] } }
+	}), 404, 'not_found');
+	assertError(await host.request('POST', ROOMS, {
+		body: { queue: { trackIds: Array.from({ length: 501 }, () => 'trk-101') } }
+	}), 400, 'invalid_request');
+	assertError(await host.request('POST', ROOMS, {
+		body: { queue: { trackIds: ['trk-101'], currentIndex: 2 } }
+	}), 400, 'invalid_range');
+	assertError(await host.request('POST', ROOMS, {
+		body: { queue: { trackIds: ['trk-101'], currentIndex: null, playing: true } }
+	}), 400, 'invalid_request');
+	// A second room still fits because the failed seeds created none.
+	const second = await host.request('POST', ROOMS, {
+		body: {
+			visibility: 'public',
+			guestAcknowledgement: true,
+			source: 'radio',
+			queue: {
+				trackIds: ['trk-101'], currentIndex: 0, playing: true, positionMs: 2500,
+				context: { kind: 'album', title: 'Radio', href: 'https://evil.example/x' }
+			}
+		}
+	});
+	assert.equal(second.status, 201, second.text);
+	assert.equal(second.json.room.source, 'radio');
+	assert.equal(second.json.room.playback.playing, false);
+	assert.equal(second.json.room.playback.entryId, second.json.room.entries[0].id);
+	assert.equal(second.json.room.playback.positionMs, 2500);
+	assert.deepEqual(second.json.room.context, { kind: 'album', id: '', title: 'Radio', href: '' });
+
+	// Guests see permissions but never the member context.
+	const member = await new Browser(base).login(userB);
+	assert.equal((await member.request('POST', `${path}/join`, {
+		body: { invite: created.json.invite }
+	})).status, 200);
+	const guest = new Browser(base);
+	await guest.joinAs(path, created.json.guestInvite, 'Sam');
+	const guestSnapshot = await guest.request('GET', `${path}/guest`);
+	assert.equal(guestSnapshot.status, 200);
+	assert.equal('context' in guestSnapshot.json, false);
+	assert.deepEqual(guestSnapshot.json.permissions, { add: true, controlPlayback: true });
+	assert.deepEqual(guestSnapshot.json.limits, { members: 8, guests: 6, entries: 500 });
+	const radioGuest = new Browser(base);
+	await radioGuest.joinAs(`${ROOMS}/${second.json.room.id}`, second.json.guestInvite, 'Kim');
+	const radioView = (await radioGuest.request('GET', `${ROOMS}/${second.json.room.id}/guest`)).json;
+	assert.equal(radioView.source, 'radio');
+	assert.equal(radioView.radioListeningAllowed, false);
+	assert.equal(radioView.guestAudio.enabled, false);
+});
+
+// 22. Queue batches, membersCanControl, atomic failures and radio switches.
+await withServer({ partyRateLimit: false, partyRadioEnabled: true }, async ({ base, userA, userB }) => {
+	const host = await new Browser(base).login(userA);
+	const member = await new Browser(base).login(userB);
+	const created = await createGuestRoom(host);
+	const { path } = created;
+	assert.equal((await member.request('POST', `${path}/join`, {
+		body: { invite: created.invite }
+	})).status, 200);
+	const guest = new Browser(base);
+	await guest.joinAs(path, created.guestInvite, 'Sam');
+	let room = (await host.request('GET', path)).json;
+	const batch = async (who, body, status = 200) => {
+		const response = await who.request('POST', `${path}/queue/batch`, {
+			body: { revision: room.revision, ...body }
+		});
+		assert.equal(response.status, status, response.text);
+		if (status === 200) room = response.json;
+		return response;
+	};
+
+	let replace = await batch(host, {
+		mode: 'replace',
+		trackIds: ['trk-101', 'trk-102'],
+		currentIndex: 0,
+		positionMs: 250,
+		playing: true,
+		context: { kind: 'album', id: 'alb-1', title: 'Album', href: '/album/alb-1' }
+	});
+	assert.equal(room.entries.length, 2);
+	assert.equal(room.entries[0].track.id, 'trk-101');
+	assert.equal(room.entries[1].track.id, 'trk-102');
+	assert.equal(room.playback.entryId, room.entries[0].id);
+	assert.equal(room.playback.playing, true);
+	assert.equal(room.playback.positionMs, 250);
+	assert.deepEqual(room.context, { kind: 'album', id: 'alb-1', title: 'Album', href: '/album/alb-1' });
+	assert.equal(replace.json.revision, room.revision);
+
+	await batch(member, { mode: 'append', trackIds: ['trk-103'] });
+	assert.equal(room.entries.length, 3);
+	assert.equal(room.entries[2].track.id, 'trk-103');
+	assert.equal(room.entries[2].addedByName, 'Demo B');
+	assert.equal(room.context.kind, 'album');
+	const currentId = room.playback.entryId;
+	await batch(member, {
+		mode: 'next',
+		trackIds: ['trk-101'],
+		context: { kind: 'queue', title: 'Queue', href: '/queue' }
+	});
+	assert.equal(room.entries.length, 4);
+	assert.equal(room.entries[1].track.id, 'trk-101');
+	assert.equal(room.playback.entryId, currentId);
+	assert.deepEqual(room.context, { kind: 'queue', id: '', title: 'Queue', href: '/queue' });
+
+	const beforeFailure = room;
+	assertError(await member.request('POST', `${path}/queue/batch`, {
+		body: { revision: room.revision, mode: 'append', trackIds: ['trk-102', 'trk_nope'] }
+	}), 404, 'not_found');
+	assert.equal((await host.request('GET', path)).json.revision, beforeFailure.revision);
+	assert.equal((await host.request('GET', path)).json.entries.length, beforeFailure.entries.length);
+
+	// membersCanControl off blocks member/guest playback and member replace,
+	// while append (membersCanAdd still on) and the host remain allowed.
+	room = (await host.request('PUT', `${path}/settings`, {
+		body: { revision: room.revision, membersCanControl: false }
+	})).json;
+	assert.equal(room.settings.membersCanControl, false);
+	const guestView = (await guest.request('GET', `${path}/guest`)).json;
+	assert.equal(guestView.permissions.controlPlayback, false);
+	const entryId = room.entries[0].id;
+	assertError(await member.request('PUT', `${path}/playback`, {
+		body: { entryId: 'entry_missing', playing: true, positionMs: 0, revision: room.revision }
+	}), 403, 'forbidden');
+	assertError(await member.request('PUT', `${path}/playback`, {
+		body: { entryId, playing: true, positionMs: 0, ended: true, revision: room.revision }
+	}), 403, 'forbidden');
+	assertError(await guest.request('PUT', `${path}/guest/playback`, {
+		body: { entryId: 'entry_missing', playing: true, positionMs: 0, revision: guestView.revision }
+	}), 403, 'forbidden');
+	assertError(await guest.request('PUT', `${path}/guest/playback`, {
+		body: { entryId, playing: true, positionMs: 0, ended: true, revision: guestView.revision }
+	}), 403, 'forbidden');
+	await batch(member, { mode: 'replace', trackIds: ['trk-101'] }, 403);
+	await batch(member, { mode: 'append', trackIds: ['trk-102'] });
+	const hostPlay = await host.request('PUT', `${path}/playback`, {
+		body: { entryId, playing: true, positionMs: 125, revision: room.revision }
+	});
+	assert.equal(hostPlay.status, 200, hostPlay.text);
+	room = hostPlay.json;
+	await batch(host, {
+		mode: 'replace', trackIds: ['trk-101', 'trk-102'], currentIndex: 0, playing: false, positionMs: 0
+	});
+	assert.equal(room.context, null);
+
+	room = (await host.request('PUT', `${path}/settings`, {
+		body: { revision: room.revision, membersCanAdd: false }
+	})).json;
+	await batch(member, { mode: 'append', trackIds: ['trk-103'] }, 403);
+	await batch(member, { mode: 'next', trackIds: ['trk-103'] }, 403);
+	await batch(host, { mode: 'append', trackIds: ['trk-103'] });
+	room = (await host.request('PUT', `${path}/settings`, {
+		body: { revision: room.revision, membersCanAdd: true, membersCanControl: true }
+	})).json;
+	await batch(host, { mode: 'replace', trackIds: [] });
+	assert.equal(room.entries.length, 0);
+	assert.equal(room.playback.entryId, null);
+	assert.equal(room.playback.playing, false);
+	assert.equal(room.playback.positionMs, 0);
+	assert.equal(room.context, null);
+
+	// Radio source: any non-host batch conflicts; host replace can switch
+	// atomically with source:'queue'.
+	await batch(host, {
+		mode: 'replace', trackIds: ['trk-101'], currentIndex: 0, playing: true, positionMs: 0
+	});
+	room = (await host.request('PUT', `${path}/settings`, {
+		body: { revision: room.revision, source: 'radio' }
+	})).json;
+	await batch(member, { mode: 'append', trackIds: ['trk-102'] }, 409);
+	await batch(host, { mode: 'replace', trackIds: ['trk-102'] }, 409);
+	await batch(host, {
+		mode: 'replace', trackIds: ['trk-102', 'trk-103'], currentIndex: 1,
+		playing: true, positionMs: 0, source: 'queue'
+	});
+	assert.equal(room.source, 'queue');
+	assert.equal(room.entries.length, 2);
+	assert.equal(room.playback.entryId, room.entries[1].id);
+	assert.equal(room.playback.playing, true);
+	await batch(member, {
+		mode: 'replace', trackIds: ['trk-101'], source: 'queue'
+	}, 403);
 });

@@ -26,6 +26,7 @@ func (s *Server) registerPartyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+room+"/entries/{entryID}/audio", s.partyAudioNegotiate)
 	mux.HandleFunc("GET "+room+"/entries/{entryID}/stream", s.partyAudio)
 	mux.HandleFunc("POST "+room+"/queue", s.partyQueue)
+	mux.HandleFunc("POST "+room+"/queue/batch", s.partyQueueBatch)
 	mux.HandleFunc("DELETE "+room+"/queue/{entryID}", s.partyQueueDelete)
 	mux.HandleFunc("PUT "+room+"/queue/{entryID}/position", s.partyQueuePosition)
 	mux.HandleFunc("PUT "+room+"/playback", s.partyPlayback)
@@ -120,6 +121,14 @@ func (s *Server) partyCreate(w http.ResponseWriter, r *http.Request) {
 		partyError(w, http.StatusBadRequest)
 		return
 	}
+	source, ok := parsePartyCreateSource(w, body.Source)
+	if !ok {
+		return
+	}
+	seed, ok := parsePartyQueueSeed(w, body.Queue)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), partyCheckTimeout)
 	defer cancel()
 	if !s.authorizeParty(w, ctx, auth) {
@@ -131,7 +140,30 @@ func (s *Server) partyCreate(w http.ResponseWriter, r *http.Request) {
 		partyError(w, http.StatusUnauthorized)
 		return
 	}
+	if source == partySourceRadio && !s.parties.radioEnabled {
+		writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Live Radio is unavailable.", 0, "")
+		return
+	}
 	displayName, hasProfile := s.partyDisplayName(ctx, auth)
+	var seedTracks map[string]partyTrack
+	if seed != nil && len(seed.trackIDs) > 0 {
+		seedEntries := make([]partyEntry, len(seed.trackIDs))
+		for index, trackID := range seed.trackIDs {
+			seedEntries[index] = partyEntry{trackID: trackID}
+		}
+		var err error
+		seedTracks, err = s.partyVisibleTracks(ctx, auth, seedEntries)
+		if err != nil {
+			s.handlePartyTracksError(w, auth, err)
+			return
+		}
+		for _, trackID := range seed.trackIDs {
+			if seedTracks[trackID].dto == nil {
+				partyError(w, http.StatusNotFound)
+				return
+			}
+		}
+	}
 	p := &s.parties
 	p.mu.Lock()
 	for id := range p.rooms {
@@ -162,6 +194,30 @@ func (s *Server) partyCreate(w http.ResponseWriter, r *http.Request) {
 	if name != "" {
 		room.name, room.autoName = name, false
 	}
+	if source == partySourceRadio {
+		room.source = partySourceRadio
+	}
+	if seed != nil {
+		room.entries = make([]partyEntry, 0, len(seed.trackIDs))
+		hostMember := &room.members[0]
+		for _, trackID := range seed.trackIDs {
+			room.entries = append(room.entries, newPartyQueueEntry(trackID, hostMember.id, hostMember.name, seedTracks[trackID].dto))
+		}
+		room.context = clonePartyContext(seed.context)
+		if seed.currentIndex != nil && len(room.entries) > 0 {
+			selected := room.entries[*seed.currentIndex]
+			track := seedTracks[seed.trackIDs[*seed.currentIndex]]
+			position := min(seed.positionMs, track.durationMs)
+			entryID := selected.id
+			playing := seed.playing && source == partySourceQueue
+			room.playback = partyPlayback{
+				EntryID: &entryID, Playing: playing, PositionMs: position, AnchoredAt: now.UTC(),
+			}
+		} else {
+			room.playback = partyPlayback{AnchoredAt: now.UTC()}
+		}
+	}
+	p.rearmPartyAdvanceLocked(room)
 	guestInvite := ""
 	if public {
 		guestInvite = s.makePublic(room, minutes, now)
@@ -169,7 +225,7 @@ func (s *Server) partyCreate(w http.ResponseWriter, r *http.Request) {
 		// second committed change with no revision bump.
 		p.schedulePersistLocked(room.id)
 	}
-	snapshot := room.view(auth.Session.ID).snapshot(nil, now)
+	snapshot := room.view(auth.Session.ID).snapshot(seedTracks, now)
 	expires := room.guestExpiresAt
 	roomID := room.id
 	p.mu.Unlock()
@@ -465,6 +521,10 @@ func (s *Server) partyPlayback(w http.ResponseWriter, r *http.Request) {
 		partyError(w, status)
 		return
 	}
+	if !view.callerIsHost() && !view.settings.MembersCanControl {
+		writeAPIError(w, http.StatusForbidden, "forbidden", "The host has turned off member playback control.", 0, "")
+		return
+	}
 	var selected string
 	if view.source != partySourceQueue {
 		partyError(w, http.StatusConflict)
@@ -495,6 +555,13 @@ func (s *Server) partyPlayback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.commitPartyEdit(w, ctx, auth, roomID, false, body.Revision, tracks, func(room *partyRoom) int {
+		member := room.memberBySession(sessionID)
+		if member == nil {
+			return http.StatusNotFound
+		}
+		if member.id != room.host && !room.settings.MembersCanControl {
+			return http.StatusForbidden
+		}
 		return s.parties.applyPartyPlaybackLocked(room, entryID, *body.Playing, position, ended)
 	})
 }
@@ -509,6 +576,7 @@ func (s *Server) partySettings(w http.ResponseWriter, r *http.Request) {
 		Revision             *uint64         `json:"revision"`
 		Name                 *string         `json:"name"`
 		MembersCanAdd        *bool           `json:"membersCanAdd"`
+		MembersCanControl    *bool           `json:"membersCanControl"`
 		GuestAudio           *bool           `json:"guestAudio"`
 		Visibility           *string         `json:"visibility"`
 		GuestAcknowledgement *bool           `json:"guestAcknowledgement"`
@@ -517,7 +585,8 @@ func (s *Server) partySettings(w http.ResponseWriter, r *http.Request) {
 	if !readPartyJSON(w, r, &body) {
 		return
 	}
-	hasOther := body.Name != nil || body.MembersCanAdd != nil || body.GuestAudio != nil || body.Source != nil
+	hasOther := body.Name != nil || body.MembersCanAdd != nil || body.MembersCanControl != nil ||
+		body.GuestAudio != nil || body.Source != nil
 	if (body.Visibility == nil && !hasOther) || (hasOther && body.Revision == nil) ||
 		(body.Visibility == nil && (body.GuestAcknowledgement != nil || body.GuestLinkMinutes != nil)) {
 		partyError(w, http.StatusBadRequest)
@@ -621,6 +690,9 @@ func (s *Server) partySettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.MembersCanAdd != nil {
 			room.settings.MembersCanAdd = *body.MembersCanAdd
+		}
+		if body.MembersCanControl != nil {
+			room.settings.MembersCanControl = *body.MembersCanControl
 		}
 		if body.Source != nil {
 			room.setPartySourceLocked(source, s.now())
@@ -823,11 +895,6 @@ func (s *Server) partyQueuePosition(w http.ResponseWriter, r *http.Request) {
 		entry := room.entries[from]
 		moved := slices.Delete(slices.Clone(room.entries), from, from+1)
 		moved = slices.Insert(moved, *body.Index, entry)
-		// A reorder must not create a duplicate at or after the current
-		// entry by moving a played copy back into the waiting region.
-		if room.playback.EntryID != nil && partyWaitingDuplicate(moved, room.playback.EntryID) {
-			return http.StatusConflict
-		}
 		room.entries = moved
 		return http.StatusOK
 	})

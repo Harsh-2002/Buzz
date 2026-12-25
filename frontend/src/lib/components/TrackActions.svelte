@@ -7,6 +7,7 @@
 	import type { Track } from '#lib/api/types.ts';
 	import { favorites } from '#lib/state/favorites.svelte.ts';
 	import { network } from '#lib/state/network.svelte.ts';
+	import { player } from '#lib/state/player.svelte.ts';
 	import { playlistPicker } from '#lib/state/playlists.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 
@@ -57,6 +58,7 @@
 	let shell = $state<HTMLDivElement>();
 	let mobile = $derived(open && window.matchMedia(sheetViewport).matches);
 	let downloadState = $derived(downloads.trackState(track.id));
+	let queueLocked = $derived(!player.canAddToQueue);
 	// A narrow list or large text hides the row's Like button (see TrackRow and
 	// PlaylistTrackRow); the menu then carries it, so the action is never lost.
 	let likeHere = $derived(open && rowHidesLike());
@@ -221,11 +223,25 @@
 		</button>
 	{/if}
 	{#if variant === 'default'}
-		<button class="menu-item" type="button" role="menuitem" onclick={() => choose(playNext)}>
+		<button
+			class="menu-item"
+			type="button"
+			role="menuitem"
+			disabled={queueLocked}
+			title={queueLocked ? 'Queue is paused while Radio or a party is playing.' : undefined}
+			onclick={() => choose(playNext)}
+		>
 			<Icon name="next" size={18} /> Play next
 		</button>
 	{/if}
-	<button class="menu-item" type="button" role="menuitem" onclick={() => choose(add)}>
+	<button
+		class="menu-item"
+		type="button"
+		role="menuitem"
+		disabled={queueLocked}
+		title={queueLocked ? 'Queue is paused while Radio or a party is playing.' : undefined}
+		onclick={() => choose(add)}
+	>
 		<Icon name="queue" size={18} /> Add to queue
 	</button>
 	<button

@@ -270,17 +270,14 @@ for (const width of [320, 390, 1024, 1440]) {
 			expect(created.room.name).toBe(LONG_NAME);
 			expect(guestRoom.room.name).toBe(LONG_NAME);
 
-			// Member room, host view: header, status line, settings sheet. (The Invite
-			// sheet needs the invite this browser created, which the API setup here
-			// did not, so its contents are not asserted.)
+			// Member room, host view: header, status line, settings card.
 			await host.page.goto(`/party?room=${created.room.id}`);
-			await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-			await expect(host.page.locator('.connection')).toContainText('listening');
-			await expectContained(host.page, 'member room (host)', ['.connection']);
-			// The settings row sits in the "Party settings" sheet.
-			await host.page.getByRole('button', { name: 'Party settings' }).click();
-			await host.page.getByRole('button', { name: 'Rename' }).scrollIntoViewIfNeeded();
-			await expect(host.page.locator('.setting-name', { hasText: LONG_NAME })).toBeVisible();
+			await expect(host.page.locator('.party-hub')).toBeVisible();
+			await expect(host.page.getByRole('heading', { level: 1, name: LONG_NAME })).toBeVisible();
+			await expect(host.page.locator('.hub-head .page-header__meta')).toContainText('You’re in');
+			await expectContained(host.page, 'member room (host)', ['.hub-head .page-header__meta']);
+			await expect(host.page.locator('.setting-name', { hasText: 'Party name' })).toBeVisible();
+			await expect(host.page.locator('.hub-card', { hasText: LONG_NAME })).toBeVisible();
 			expect(await overflow(host.page), 'member room settings row').toBeLessThanOrEqual(0);
 
 			// Member room, member view.
@@ -290,7 +287,8 @@ for (const width of [320, 390, 1024, 1440]) {
 			});
 			expect(join.ok()).toBe(true);
 			await member.page.goto(`/party?room=${created.room.id}`);
-			await expect(member.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+			await expect(member.page.locator('.party-hub')).toBeVisible();
+			await expect(member.page.getByRole('heading', { level: 1, name: LONG_NAME })).toBeVisible();
 			await expectContained(member.page, 'member room (member)');
 
 			// The room chip on another page ellipsizes the name in one line.
@@ -312,7 +310,7 @@ for (const width of [320, 390, 1024, 1440]) {
 			try {
 				// An in-page link keeps this tab's room session, like the real flow.
 				await chip.click();
-				await expect(member.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+				await expect(member.page.locator('.party-hub')).toBeVisible();
 				await member.page.evaluate((href) => {
 					const link = document.createElement('a');
 					link.href = href;
@@ -329,7 +327,8 @@ for (const width of [320, 390, 1024, 1440]) {
 
 			// Guest room, host view: header and the guest-link panel.
 			await host.page.goto(`/party?room=${guestRoom.room.id}`);
-			await expect(host.page.locator('.connection')).toContainText('listening');
+			await expect(host.page.locator('.party-hub')).toBeVisible();
+			await expect(host.page.locator('.hub-head .page-header__meta')).toContainText('You’re in');
 			await expectContained(host.page, 'guest room (host)');
 
 			// Guest room, guest view.
@@ -346,13 +345,17 @@ for (const width of [320, 390, 1024, 1440]) {
 	});
 }
 
-// ---- The lobby asks for a name and nothing else ----------------------------
+// ---- The lobby starts or joins without a visibility choice -----------------
 
-test('the lobby is one name and one button, with no private or public choice', async ({ browser, baseURL }) => {
+test('the lobby offers Start and Join with no private or public choice', async ({ browser, baseURL }) => {
 	const host = await openSession(browser, baseURL, 'demo-a', { width: 1280, height: 900 });
 	try {
 		await host.page.goto('/party');
-		await expect(host.page.locator('[data-lobby-lead]')).toHaveText('One queue, everyone listening together.');
+		await expect(host.page.locator('.party-lobby .lead')).toHaveText(
+			'Invite people into your player and listen together.'
+		);
+		await expect(host.page.getByLabel('Party name (optional)')).toBeVisible();
+		await expect(host.page.getByLabel('Invite link')).toBeVisible();
 		await expect(host.page.getByRole('radio')).toHaveCount(0);
 		await expect(host.page.getByRole('checkbox')).toHaveCount(0);
 		await expect(host.page.getByRole('button', { name: 'Start a party', exact: true })).toBeEnabled();

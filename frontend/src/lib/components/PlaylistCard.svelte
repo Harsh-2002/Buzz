@@ -14,7 +14,7 @@
 
 	/** Play without opening the playlist: the badge on the cover. */
 	async function play(): Promise<void> {
-		if (busy || player.leased) return;
+		if (busy || player.lockedByParty) return;
 		busy = true;
 		try {
 			await playPlaylistById(playlist.id, playlist.name);
@@ -47,7 +47,7 @@
 				type="button"
 				aria-label={`Play ${playlist.name}`}
 				aria-busy={busy}
-				disabled={player.leased}
+				disabled={player.lockedByParty}
 				onclick={() => void play()}
 			>
 				<span class="badge" aria-hidden="true"><Icon name="play" size={16} filled /></span>

@@ -1,8 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { isComposed } from './e2e-env.ts';
-
 test.skip(isComposed, 'Requires the fixture Party rooms.');
-
 interface PartySnapshot {
 	id: string;
 	name: string;
@@ -16,16 +14,13 @@ interface PartySnapshot {
 	}[];
 	playback: { entryId: string | null; playing: boolean; positionMs: number };
 }
-
 interface Session {
 	ctx: BrowserContext;
 	page: Page;
 	origin: string;
 	csrf: string;
 }
-
 let sequence = 0;
-
 async function openSession(
 	browser: Browser,
 	baseURL: string | undefined,
@@ -50,17 +45,14 @@ async function openSession(
 	};
 	return { ctx, page: await ctx.newPage(), origin, csrf: state.csrfToken };
 }
-
 function headers(session: Session): Record<string, string> {
 	return { Origin: session.origin, 'X-CSRF-Token': session.csrf };
 }
-
 async function getRoom(session: Session, roomId: string): Promise<PartySnapshot> {
 	const response = await session.ctx.request.get(`/api/v1/party/rooms/${roomId}`);
 	expect(response.ok()).toBe(true);
 	return (await response.json()) as PartySnapshot;
 }
-
 async function createPlayingRoom(
 	host: Session,
 	name: string
@@ -111,7 +103,6 @@ async function createPlayingRoom(
 	expect(playback.ok()).toBe(true);
 	return { roomId: seed.room.id, invite: seed.invite, trackId: entry.track!.id };
 }
-
 async function audioState(page: Page): Promise<{ src: string | null; paused: boolean }> {
 	return page.evaluate(() => {
 		const audio = document.querySelector('audio');
@@ -119,25 +110,28 @@ async function audioState(page: Page): Promise<{ src: string | null; paused: boo
 		return { src: audio.getAttribute('src'), paused: audio.paused };
 	});
 }
-
-async function listen(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-	await expect(page.locator('.listen [role="status"]')).toHaveText('Listening');
-	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
+function player(page: Page) {
+	return page.getByRole('region', { name: 'Player', exact: true });
 }
-
+async function openRoomAndListen(page: Page, roomId: string): Promise<void> {
+	await page.goto(`/party?room=${roomId}`);
+	await expect(page.locator('.party-hub')).toBeVisible();
+	await expect(player(page).locator('.title')).toHaveText('Glass Meridian');
+	// The button reads Pause because the room is playing; tapping it starts
+	// this device's listener without changing the shared anchor.
+	await page.locator('.player .play').click();
+	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
+	expect((await audioState(page)).src).toContain(`/api/v1/party/rooms/${roomId}/`);
+}
 async function goHome(page: Page): Promise<void> {
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 }
-
 async function endRoom(page: Page): Promise<void> {
-	await page.getByText('Party settings', { exact: true }).click();
 	await page.getByRole('button', { name: 'End party', exact: true }).click();
-	await page.getByRole('button', { name: 'End party', exact: true }).click();
-	await expect(page.getByRole('heading', { level: 1, name: 'Party' })).toBeVisible();
+	await page.getByRole('button', { name: 'End party for everyone', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 }
-
 test('the room chip keeps the session across navigation until the room ends', async ({
 	browser,
 	baseURL
@@ -147,10 +141,7 @@ test('the room chip keeps the session across navigation until the room ends', as
 	try {
 		const created = await createPlayingRoom(host, 'Kitchen listening');
 		roomId = created.roomId;
-		await host.page.goto(`/party?room=${roomId}`);
-		await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await listen(host.page);
-
+		await openRoomAndListen(host.page, roomId);
 		await goHome(host.page);
 		const chip = host.page.getByRole('link', { name: /^In a party/ });
 		await expect(chip).toBeVisible();
@@ -158,7 +149,6 @@ test('the room chip keeps the session across navigation until the room ends', as
 		await expect(chip).toContainText('Listening');
 		expect((await audioState(host.page)).paused).toBe(false);
 		expect((await audioState(host.page)).src).toContain('/api/v1/party/rooms/');
-
 		// The chip reserves space above the mini-player.
 		const geometry = await host.page.evaluate(() => {
 			const chip = document.querySelector('.party-chip');
@@ -178,17 +168,20 @@ test('the room chip keeps the session across navigation until the room ends', as
 		});
 		expect(geometry.chipBottom).toBeLessThanOrEqual(geometry.playerTop);
 		expect(geometry.reserve.trim()).not.toBe('');
-
 		await chip.click();
-		await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		await expect(host.page.getByRole('link', { name: /^In a party/ })).toHaveCount(0);
 		expect((await audioState(host.page)).paused).toBe(false);
-
 		await endRoom(host.page);
-		await expect.poll(async () => (await audioState(host.page)).paused).toBe(true);
-		expect((await audioState(host.page)).src).toBeNull();
+		// Ending hands the shared queue back to the host's own player; the
+		// party stream is gone and the personal stream carries on.
+		await expect.poll(async () => (await audioState(host.page)).src ?? '').not.toContain(
+			'/api/v1/party/'
+		);
+		await expect(host.page.getByRole('link', { name: /^In a party/ })).toHaveCount(0);
 		await goHome(host.page);
 		await expect(host.page.getByRole('link', { name: /^In a party/ })).toHaveCount(0);
+		await expect(host.page.locator('.player .title')).toHaveText('Glass Meridian');
 	} finally {
 		if (roomId) {
 			await host.ctx.request.delete(`/api/v1/party/rooms/${roomId}`, {
@@ -198,44 +191,37 @@ test('the room chip keeps the session across navigation until the room ends', as
 		await host.ctx.close();
 	}
 });
-
 test('offline pauses the room and reconnecting keeps the session', async ({ browser, baseURL }) => {
 	const host = await openSession(browser, baseURL, 'demo-a');
 	let roomId = '';
 	try {
 		const created = await createPlayingRoom(host, 'Kitchen listening');
 		roomId = created.roomId;
-		await host.page.goto(`/party?room=${roomId}`);
-		await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await listen(host.page);
+		await openRoomAndListen(host.page, roomId);
 		await goHome(host.page);
-
 		const chip = host.page.getByRole('link', { name: /^In a party/ });
 		await expect(chip).toContainText('Listening');
 		await host.ctx.setOffline(true);
 		await expect(chip).toContainText('Offline');
 		await expect.poll(async () => (await audioState(host.page)).paused).toBe(true);
 		expect((await audioState(host.page)).src).toBeNull();
-
-		// The room snapshot is kept; the room explains the offline state.
+		// The room snapshot is kept; the hub explains the offline state.
 		await chip.click();
-		await expect(host.page.getByText(/You’re offline. The queue is read-only/)).toBeVisible();
-		await expect(host.page.locator('.connection')).toContainText('Offline');
-		await expect(host.page.getByRole('button', { name: 'Listen on this device', exact: true })).toBeVisible();
-
+		await expect(
+			host.page.getByText('You’re offline. Playback and edits are paused until you reconnect.')
+		).toBeVisible();
+		await expect(host.page.locator('.hub-head .page-header__meta')).toContainText('Offline');
 		await host.ctx.setOffline(false);
-		await expect(host.page.locator('.connection')).toContainText('listening', { timeout: 15_000 });
-		await expect(host.page.getByRole('button', { name: 'Listen on this device', exact: true })).toBeVisible();
-
-		// Writes work again after the event stream reconnects.
-		await host.page.getByRole('button', { name: 'Add songs' }).first().click();
-		await host.page.getByPlaceholder('Search your library').fill('Cinder');
-		await host.page.getByRole('button', { name: 'Search', exact: true }).click();
-		const add = host.page.getByRole('button', { name: 'Add Cinder Path to the party' });
-		await expect(add).toBeEnabled();
-		await add.click();
-		await expect(host.page.locator('.queue-row', { hasText: 'Cinder Path' })).toBeVisible();
-
+		await expect(host.page.getByText(/You’re offline/)).toHaveCount(0, { timeout: 15_000 });
+		await expect(host.page.locator('.hub-head .page-header__meta')).not.toContainText(
+			'Reconnecting'
+		);
+		// The normal queue keeps the shared state after the event stream reconnects.
+		await host.page.getByRole('link', { name: 'Queue', exact: true }).first().click();
+		await expect(host.page.getByRole('heading', { level: 1, name: 'Queue' })).toBeVisible();
+		await expect(host.page.locator('.current h2')).toHaveText('Glass Meridian');
+		await host.page.getByRole('link', { name: 'Party', exact: true }).click();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		await endRoom(host.page);
 		await expect(host.page.getByRole('link', { name: /^In a party/ })).toHaveCount(0);
 	} finally {
@@ -247,7 +233,6 @@ test('offline pauses the room and reconnecting keeps the session', async ({ brow
 		await host.ctx.close();
 	}
 });
-
 test('removal and sign-out clear the chip and release room audio', async ({ browser, baseURL }) => {
 	const host = await openSession(browser, baseURL, 'demo-a');
 	const member = await openSession(browser, baseURL, 'demo-b');
@@ -261,14 +246,10 @@ test('removal and sign-out clear the chip and release room audio', async ({ brow
 		);
 		expect(joined.ok()).toBe(true);
 		const memberSnapshot = (await joined.json()) as PartySnapshot;
-
-		await member.page.goto(`/party?room=${roomId}`);
-		await expect(member.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await listen(member.page);
+		await openRoomAndListen(member.page, roomId);
 		await goHome(member.page);
 		const chip = member.page.getByRole('link', { name: /^In a party/ });
 		await expect(chip).toContainText('Listening');
-
 		// The host removes the member: the stream is refused and audio stops.
 		const hostSnapshot = await getRoom(host, roomId);
 		const removal = await host.ctx.request.delete(
@@ -284,13 +265,10 @@ test('removal and sign-out clear the chip and release room audio', async ({ brow
 		});
 		await expect.poll(async () => (await audioState(member.page)).paused).toBe(true);
 		expect((await audioState(member.page)).src).toBeNull();
-
 		// A fresh room for the sign-out check.
 		const second = await createPlayingRoom(host, 'Sign-out room');
 		roomId = second.roomId;
-		await host.page.goto(`/party?room=${roomId}`);
-		await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await listen(host.page);
+		await openRoomAndListen(host.page, roomId);
 		await goHome(host.page);
 		await expect(host.page.getByRole('link', { name: /^In a party/ })).toContainText('Listening');
 		// Host session is phone-sized: Settings is the upper-nav item there.

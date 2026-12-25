@@ -12,6 +12,7 @@
 	import SignInPanel from '#lib/components/SignInPanel.svelte';
 	import StatePanel from '#lib/components/StatePanel.svelte';
 	import { network } from '#lib/state/network.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { moveEntry, playlistDialogs, playlists, playlistReorderReason } from '#lib/state/playlists.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -69,13 +70,16 @@
 	let failure = $derived(result.state === 'error' ? result : null);
 	let reorderReason = $derived(detail ? playlistReorderReason(detail) : null);
 	let reorderMessage = $derived(reorderReason ?? reorderNotice);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
 	let currentContext = $derived(
 		Boolean(
 			detail &&
-				player.playContext?.kind === 'playlist' &&
-				player.playContext.id === detail.id
+				(partyQueue ? partySession.playContext : player.playContext)?.kind === 'playlist' &&
+				(partyQueue ? partySession.playContext : player.playContext)?.id === detail.id
 		)
 	);
+	let activePlaying = $derived(partyQueue ? partySession.playing : player.playing);
+	let activeTrackId = $derived(partyQueue ? partySession.currentTrack?.id : player.current?.id);
 
 	$effect(() => {
 		const current = result;
@@ -301,8 +305,9 @@
 	async function playAt(index: number): Promise<void> {
 		const current = detail;
 		if (!current || current.tracks.length === 0) return;
-		if (currentContext && player.current?.id === current.tracks[index]?.id) {
-			void player.toggle();
+		if (currentContext && activeTrackId === current.tracks[index]?.id) {
+			if (partyQueue) partySession.toggleForListener();
+			else void player.toggle();
 			return;
 		}
 		if (busy) return;
@@ -335,12 +340,9 @@
 		try {
 			const full = await fullDetail();
 			if (!full || full.tracks.length === 0) return;
-			// Turn shuffle on before the queue starts: the player shuffles the
-			// upcoming slice and remembers the original order, so turning
-			// shuffle off restores the playlist order. Pre-shuffling here
-			// would make that restore impossible.
-			player.setShuffle(true);
-			await player.playFromTracks(full.tracks, 0, 'queue', 0, context(full));
+			// The player shuffles the upcoming slice and remembers the original
+			// order, so turning shuffle off restores the playlist order.
+			await player.playFromTracks(full.tracks, 0, 'queue', 0, context(full), true);
 		} finally {
 			busy = null;
 		}
@@ -349,7 +351,7 @@
 	async function addAllToQueue(): Promise<void> {
 		const current = detail;
 		if (!current || current.tracks.length === 0 || busy) return;
-		if (!player.hasTrack) {
+		if (!partyQueue && !partySession.room && !player.hasTrack) {
 			await playAt(0);
 			return;
 		}
@@ -360,11 +362,16 @@
 			const full = await fullDetail();
 			if (!full) return;
 			announcement = `Adding ${full.tracks.length} songs to the queue…`;
-			for (const track of full.tracks) {
+			if (partyQueue) {
+				const ok = await partySession.appendTracks(full.tracks.map((track) => track.id));
+				if (!isCurrent(token) || !ok) return;
+			} else {
+				for (const track of full.tracks) {
+					if (!isCurrent(token)) return;
+					await player.addToQueue(track);
+				}
 				if (!isCurrent(token)) return;
-				await player.addToQueue(track);
 			}
-			if (!isCurrent(token)) return;
 			announcement = `Added ${full.tracks.length} songs to the queue.`;
 		} finally {
 			busy = null;
@@ -553,8 +560,8 @@
 				<PlaylistTrackRow
 					{entry}
 					{index}
-					current={currentContext && player.current?.id === entry.id}
-					playing={player.playing}
+					current={currentContext && activeTrackId === entry.id}
+					playing={activePlaying}
 					canEdit={detail.canEdit && mutable}
 					total={detail.total}
 					reorderBlocked={reorderReason !== null}

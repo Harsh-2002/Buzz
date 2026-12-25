@@ -6,6 +6,7 @@
 	import type { Track } from '#lib/api/types.ts';
 	import { formatDuration } from '#lib/format.ts';
 	import { favorites } from '#lib/state/favorites.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player, trackArtUrl, type TrackSource } from '#lib/state/player.svelte.ts';
 
 	interface Props {
@@ -37,11 +38,15 @@
 		onsimilar
 	}: Props = $props();
 
-	let current = $derived(player.current?.id === track.id);
-	let active = $derived(current && player.playing);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let current = $derived(
+		partyQueue ? partySession.currentTrack?.id === track.id : player.current?.id === track.id
+	);
+	let active = $derived(current && (partyQueue ? partySession.playing : player.playing));
 	let likeFailure = $derived(favorites.failureFor(track.id));
 
 	function play(): void {
+		if (player.lockedByParty) return;
 		if (current) {
 			void player.toggle();
 			return;
@@ -92,6 +97,8 @@
 		class="row-play"
 		type="button"
 		aria-label={active ? `Pause ${track.title}` : `Play ${track.title}`}
+		disabled={player.lockedByParty}
+		title={player.lockedByParty ? 'Only the host controls playback.' : undefined}
 		onclick={play}
 	>
 		<Icon name={active ? 'pause' : 'play'} size={16} filled />

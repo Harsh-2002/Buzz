@@ -76,7 +76,7 @@
 
 	/** Play the playlist without opening it (the menu's keyboard/screen-reader path). */
 	async function play(): Promise<void> {
-		if (player.leased) return;
+		if (player.lockedByParty) return;
 		await playPlaylistById(playlist.id, playlist.name);
 	}
 
@@ -178,7 +178,7 @@
 				class="menu-item"
 				type="button"
 				role="menuitem"
-				disabled={player.leased}
+				disabled={player.lockedByParty}
 				onclick={() => choose(() => void play())}
 			>
 				<Icon name="play" size={18} /> Play

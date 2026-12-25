@@ -187,10 +187,10 @@
 			}
 			return;
 		}
-		// Shuffle first: the player shuffles the upcoming slice and remembers the
-		// album order, so turning shuffle off restores it.
-		player.setShuffle(true);
-		void player.playFromTracks(detail.tracks, 0, 'album');
+		// The player shuffles the upcoming slice and remembers the album order,
+		// so turning shuffle off restores it; the flag travels through a Radio
+		// or Party handoff with the play action.
+		void player.playFromTracks(detail.tracks, 0, 'album', 0, undefined, true);
 	}
 
 	function playDownloaded(): void {

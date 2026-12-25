@@ -22,6 +22,7 @@
 	let query = $state('');
 	let activeId = $state<string | null>(null);
 	let busyId = $state<string | null>(null);
+	let generation = 0;
 	let error = $state<string | null>(null);
 	let keyboardFocus = $state(true);
 	let titleEl = $state<HTMLHeadingElement>();
@@ -75,7 +76,9 @@
 	}
 
 	function close(restoreFocus = true): void {
-		if (busyId) return;
+		// Closing is immediate even while an add request is in flight.
+		generation += 1;
+		busyId = null;
 		dialog?.close();
 		playlistPicker.close(restoreFocus);
 	}
@@ -107,9 +110,12 @@
 		if (!current || busyId) return;
 		error = null;
 		busyId = playlist.id;
+		const attempt = ++generation;
+		const currentAttempt = () => attempt === generation;
 		try {
 			await playlists.addTracks(playlist.id, current.tracks.map((track) => track.id));
 			playlists.markRecent(playlist.id);
+			if (!currentAttempt()) return;
 			dialog?.close();
 			playlistPicker.close(false);
 			playlists.notify(`Added to ${playlist.name}`, {
@@ -126,13 +132,14 @@
 				void invalidateAll();
 			}
 		} catch (cause) {
+			if (!currentAttempt()) return;
 			error = failure(cause);
 			if (cause instanceof ApiError && (cause.status === 409 || cause.status === 404)) {
 				playlists.refreshList();
 				void invalidateAll();
 			}
 		} finally {
-			busyId = null;
+			if (currentAttempt()) busyId = null;
 		}
 	}
 
@@ -187,11 +194,14 @@
 	$effect(() => {
 		const current = request;
 		if (!current) {
+			generation += 1;
+			busyId = null;
 			if (dialog?.open) dialog.close();
 			return;
 		}
 		query = '';
 		error = null;
+		generation += 1;
 		busyId = null;
 		activeId = null;
 		void playlists.ensureList();
@@ -246,7 +256,6 @@
 					class="icon-button close"
 					type="button"
 					aria-label="Close add to playlist"
-					disabled={busyId !== null}
 					onclick={() => close(true)}
 				>
 					<Icon name="close" size={20} />

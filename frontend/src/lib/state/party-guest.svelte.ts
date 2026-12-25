@@ -198,9 +198,14 @@ class PartyGuestStore {
 		);
 	}
 
-	/** Whether adding may work: only a fresh host refusal blocks it. */
+	get canControl(): boolean {
+		return Boolean(this.room && this.room.permissions?.controlPlayback !== false);
+	}
+
+	/** Whether adding may work: room permission plus no fresh host refusal. */
 	get canAdd(): boolean {
 		if (!this.room) return false;
+		if (this.room.permissions?.add === false) return false;
 		return this.addBlockedRevision === null || this.room.revision !== this.addBlockedRevision;
 	}
 
@@ -732,7 +737,7 @@ class PartyGuestStore {
 	async addSong(token: string, title: string): Promise<boolean> {
 		const room = this.room;
 		const id = this.roomId;
-		if (!room || !id || !this.canWrite || this.queueFull) return false;
+		if (!room || !id || !this.canWrite || !this.canAdd || this.queueFull) return false;
 		const before = room.entries.map((entry) => entry.id);
 		this.writing = true;
 		this.notice = '';
@@ -813,6 +818,10 @@ class PartyGuestStore {
 		const room = this.room;
 		const id = this.roomId;
 		if (!room || room.source === 'radio' || !id || !this.csrf || this.writing || this.busy) return;
+		if (!this.canControl) {
+			if (!options.quiet) this.notice = 'Only the host controls playback.';
+			return;
+		}
 		this.writing = true;
 		try {
 			const body: Record<string, unknown> = {
@@ -870,7 +879,7 @@ class PartyGuestStore {
 	}
 
 	async selectEntry(entryId: string): Promise<void> {
-		await this.updatePlayback(entryId, false, 0);
+		await this.updatePlayback(entryId, true, 0);
 	}
 
 	/**
@@ -881,6 +890,9 @@ class PartyGuestStore {
 	private endedHint(entryId: string): void {
 		const room = this.room;
 		if (!room || room.playback.entryId !== entryId || !room.playback.playing) return;
+		// A guest without playback permission must not send an ended hint:
+		// the server refuses it and still advances the room on its own clock.
+		if (!this.canControl) return;
 		const anchor = anchorKey(room.playback as AnchorLike);
 		if (this.endedSentAnchor === anchor) return;
 		const token = ++this.endedToken;
@@ -901,6 +913,12 @@ class PartyGuestStore {
 			this.endedSentAnchor === pending.anchor
 		) {
 			if (this.pendingEnded?.token === pending.token) this.pendingEnded = null;
+			return;
+		}
+		if (!this.canControl) {
+			if (this.pendingEnded?.token === pending.token) this.pendingEnded = null;
+			clearTimeout(this.endedTimer);
+			this.endedTimer = undefined;
 			return;
 		}
 		if (this.endedInFlight || this.writing || this.busy || !network.online) {
@@ -972,6 +990,11 @@ class PartyGuestStore {
 		this.playbackAt = performance.now();
 		this.clock = performance.now();
 		this.syncClock();
+		if (snapshot.permissions?.controlPlayback === false) {
+			// A permission change can arrive between a track ending and the
+			// hint going out; drop it before the next write would be refused.
+			this.clearEndedHint();
+		}
 		if (snapshot.source === 'radio') {
 			this.clearEndedHint();
 			const stoppedByUser = this.listenStoppedByUser;

@@ -568,7 +568,7 @@
 						canPlay={true}
 						canPrevious={Boolean(position > 3000 || partyGuest.previousEntry)}
 						canNext={Boolean(partyGuest.nextEntry)}
-						canWrite={partyGuest.canWrite}
+						canWrite={partyGuest.canWrite && partyGuest.canControl}
 						busy={partyGuest.writing}
 						duration={duration}
 						seekOpen={seekOpen}
@@ -650,7 +650,7 @@
 													type="button"
 													aria-label={queued ? `${item.title} is in the queue` : `Add ${item.title} to the party`}
 													aria-disabled={queued ? 'true' : undefined}
-													disabled={!partyGuest.canWrite || queued}
+													disabled={!partyGuest.canWrite || !partyGuest.canAdd || queued}
 													onclick={() => void addResult(item)}
 												>
 													<span class="result-copy">
@@ -699,7 +699,7 @@
 											aria-label={`Play ${item.title}`}
 											title="Play this song"
 											data-focus={`guest-queue-select-${item.id}`}
-											disabled={!partyGuest.canWrite}
+											disabled={!partyGuest.canWrite || !partyGuest.canControl}
 											onclick={() => void partyGuest.selectEntry(item.id)}
 										>
 											<Icon name="play" size={16} filled />

@@ -3,6 +3,7 @@
 	import ClearQueueButton from '#lib/components/ClearQueueButton.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { formatUpNextSummary } from '#lib/format.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { playlistDialogs } from '#lib/state/playlists.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -23,9 +24,11 @@
 
 	let { active, onselect, onAnnounce }: Props = $props();
 
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let partyCanControl = $derived(partySession.canControl);
 	// Controller mode: the panel shows the active device's queue and edits it
 	// by command; local mode is the player queue exactly as before.
-	let ctrl = $derived(devices.remoteLive && !player.leased);
+	let ctrl = $derived(devices.remoteLive && !player.leased && !partySession.room);
 	let remoteEntry = $derived(devices.remoteCurrent);
 	let remoteItem = $derived.by((): QueueItem | null => {
 		if (!ctrl || !remoteEntry) return null;
@@ -47,8 +50,10 @@
 		if (!ctrl || !pb) return [];
 		return pb.queue.slice(pb.currentIndex + 1);
 	});
-	let current = $derived(ctrl ? remoteItem : player.current);
-	let upcoming = $derived(player.upNext);
+	let current = $derived(
+		ctrl ? remoteItem : partyQueue ? partySession.currentItem : player.current
+	);
+	let upcoming = $derived(partyQueue ? partySession.upNextItems : player.upNext);
 	let summary = $derived(
 		ctrl
 			? formatUpNextSummary(
@@ -60,15 +65,21 @@
 					upcoming.map((item) => item.durationMs)
 				)
 	);
-	let context = $derived(ctrl ? devices.playback?.context ?? null : player.playContext);
+	let context = $derived(
+		ctrl
+			? devices.playback?.context ?? null
+			: partyQueue
+				? partySession.playContext
+				: player.playContext
+	);
 	let contextTitle = $derived(context?.title ?? 'Queue');
 	let contextHref = $derived(safeInternalHref(context?.href ?? (context ? undefined : '/queue')));
 	let saveTitle = $derived(context?.title ?? 'Queue');
 	let queueIds = $derived(
 		ctrl
 			? (devices.playback?.queue ?? []).map((item) => item.trackId).slice(0, 500)
-			: [player.current, ...upcoming]
-					.filter((item) => item !== null)
+			: [current, ...upcoming]
+					.filter((item): item is QueueItem => item !== null && Boolean(item.track))
 					.map((item) => item.id)
 					.slice(0, 500)
 	);
@@ -80,7 +91,7 @@
 	}
 
 	function clearQueue(): void {
-		if (player.leased) return;
+		if (player.leased || partyQueue) return;
 		player.clearUpcoming();
 		onAnnounce('Cleared the queue.');
 	}
@@ -120,7 +131,16 @@
 			hidden={active !== 'upnext'}
 		>
 			{#if current}
-				{#if player.leased}
+				{#if partyQueue}
+					<p class="lease-note" role="status">
+						{#if partyCanControl}
+							<span>Shared party queue · {partySession.room?.members.filter((member) => member.online).length ?? 0} here</span>
+						{:else}
+							<span>Listening only · only the host controls playback.</span>
+						{/if}
+						<a href="/party">Party</a>
+					</p>
+				{:else if player.leased}
 					<p class="lease-note" role="status">
 						{#if player.leaseMode === 'station'}
 							<span>Radio is selected. Your queue is paused.</span>
@@ -139,8 +159,8 @@
 					{:else if ctrl && devices.connection === 'reconnecting'}
 						<span class="status-text">Reconnecting…</span>
 					{/if}
-					{#if ctrl ? devices.playback?.shuffle : player.shuffle}<span class="status-text">Shuffled</span>{/if}
-					{#if (ctrl ? devices.playback?.repeat ?? 'off' : player.repeat) !== 'off'}
+					{#if !partyQueue && (ctrl ? devices.playback?.shuffle : player.shuffle)}<span class="status-text">Shuffled</span>{/if}
+					{#if !partyQueue && (ctrl ? devices.playback?.repeat ?? 'off' : player.repeat) !== 'off'}
 						<span class="status-text">
 							{(ctrl ? devices.playback?.repeat : player.repeat) === 'all' ? 'Repeat all' : 'Repeat one'}
 						</span>
@@ -163,7 +183,11 @@
 					</span>
 					<span
 						class="bars"
-						class:playing={ctrl ? devices.remotePlaying : player.playing && !player.buffering}
+						class:playing={partyQueue
+							? partySession.playing
+							: ctrl
+								? devices.remotePlaying
+								: player.playing && !player.buffering}
 						aria-hidden="true"
 					>
 						<i></i><i></i><i></i>
@@ -179,23 +203,29 @@
 						<QueueList
 							variant="panel"
 							items={upcoming}
-							actionDisabled={player.leased}
+							actionDisabled={partyQueue ? !partyCanControl : player.leased}
 							{onAnnounce}
 						>
 							{#snippet foot()}
-								<ClearQueueButton
-									count={upcoming.length}
-									disabled={player.leased}
-									onconfirm={clearQueue}
-								/>
+								{#if !partyQueue}
+									<ClearQueueButton
+										count={upcoming.length}
+										disabled={player.leased}
+										onconfirm={clearQueue}
+									/>
+								{/if}
 							{/snippet}
 						</QueueList>
 						{/if}
 					</div>
 				{:else}
 					<div class="empty-queue">
-						{#if player.leased}
+						{#if partyQueue}
+							<p class="empty-copy">Nothing queued in this party. Add songs from your library.</p>
+						{:else if player.leaseMode === 'party'}
 							<p class="empty-copy">The room owns playback. Your queue will wait.</p>
+						{:else if player.leaseMode === 'station'}
+							<p class="empty-copy">Radio is playing. Your queue will wait.</p>
 						{:else if ctrl ? devices.playback?.autoplayContinuation : player.autoplayContinuation}
 							<p class="empty-copy">Autoplay will add similar tracks when this ends.</p>
 							<button

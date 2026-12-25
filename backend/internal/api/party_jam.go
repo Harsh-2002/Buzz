@@ -198,15 +198,8 @@ func (p *partyRooms) applyPartyPlaybackLocked(room *partyRoom, entryID *string, 
 		if index == -1 {
 			return http.StatusConflict
 		}
-		// Advancing must not land in a waiting region that already holds
-		// two copies of one song.
-		if index+1 < len(room.entries) {
-			next := room.entries[index+1].id
-			if partyWaitingDuplicate(room.entries, &next) {
-				return http.StatusConflict
-			}
-		}
 		room.cancelAudio("")
+		room.forgetNegotiations("")
 		if index+1 < len(room.entries) {
 			next := room.entries[index+1].id
 			room.playback = partyPlayback{EntryID: &next, Playing: true, PositionMs: 0, AnchoredAt: now}
@@ -219,14 +212,9 @@ func (p *partyRooms) applyPartyPlaybackLocked(room *partyRoom, entryID *string, 
 		}
 		return http.StatusOK
 	}
-	// Picking an entry must not create a duplicate at or after the new
-	// current entry (a played copy plus a waiting copy of one song).
-	// Clearing the anchor (entryID nil) is always allowed.
-	if entryID != nil && partyWaitingDuplicate(room.entries, entryID) {
-		return http.StatusConflict
-	}
 	if !samePartyEntry(room.playback.EntryID, entryID) {
 		room.cancelAudio("")
+		room.forgetNegotiations("")
 	}
 	room.playback = partyPlayback{EntryID: entryID, Playing: playing, PositionMs: positionMs, AnchoredAt: now}
 	return http.StatusOK
@@ -673,9 +661,13 @@ func (s *Server) partyGuestPlayback(w http.ResponseWriter, r *http.Request) {
 	if !s.guestWriteAllowed(w, gp) {
 		return
 	}
-	entries, _, source, status := s.guestRoomState(gp, *body.Revision)
+	entries, settings, source, status := s.guestRoomState(gp, *body.Revision)
 	if status != http.StatusOK {
 		partyError(w, status)
+		return
+	}
+	if !settings.MembersCanControl {
+		writeAPIError(w, http.StatusForbidden, "forbidden", "The host has turned off member playback control.", 0, "")
 		return
 	}
 	if source != partySourceQueue {
@@ -705,6 +697,9 @@ func (s *Server) partyGuestPlayback(w http.ResponseWriter, r *http.Request) {
 		position = min(position, track.durationMs)
 	}
 	snapshot, status := s.guestCommitEdit(gp, *body.Revision, func(room *partyRoom) int {
+		if !room.settings.MembersCanControl {
+			return http.StatusForbidden
+		}
 		return s.parties.applyPartyPlaybackLocked(room, entryID, *body.Playing, position, ended)
 	})
 	writeGuestEditResult(w, snapshot, status)

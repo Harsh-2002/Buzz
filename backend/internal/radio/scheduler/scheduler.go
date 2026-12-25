@@ -902,8 +902,12 @@ func (s *Service) persistPlan(ctx context.Context, p *plan, nowMS int64, carryRo
 			return fmt.Errorf("scheduler: abort previous planned slot: %w", err)
 		}
 		var startSample int64
-		if err := tx.QueryRowContext(ctx,
-			"SELECT COALESCE(MAX(end_sample), 0) FROM slots WHERE epoch = ?", p.epoch).Scan(&startSample); err != nil {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(
+				MAX(CASE WHEN state IN ('playing', 'ended') THEN end_sample END),
+				MAX(end_sample),
+				0
+			) FROM slots WHERE epoch = ?`, p.epoch).Scan(&startSample); err != nil {
 			return fmt.Errorf("scheduler: read slot position: %w", err)
 		}
 		endSample := startSample + (p.endSample - p.startSample)

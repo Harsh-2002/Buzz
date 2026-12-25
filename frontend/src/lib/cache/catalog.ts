@@ -168,7 +168,10 @@ async function requestWithProjectionRetry<T>(
 			}
 			const requestStarted = Date.now();
 			try {
-				return await request<T>(path, { fetcher, signal });
+				// Bounded so a stalled catalog read fails over, yet long enough
+				// that a slow first load (or a slow projection) still lands
+				// instead of revealing an error splash around the four-second mark.
+				return await request<T>(path, { fetcher, signal, timeoutMs: 8_000 });
 			} catch (error) {
 				if (
 					!(error instanceof ApiError) ||
@@ -297,11 +300,14 @@ async function loadCatalogRequest<T>(
 	const revision = cacheRevision;
 	const accountUnchanged = () => session.signedIn && session.accountKey === accountKey;
 
-	if (!network.online) {
+	if (!network.online || session.offline) {
 		const cached = await readCached<T>(key);
 		if (cached) {
 			if (!accountUnchanged()) return { state: 'unauthorized' };
 			return cached;
+		}
+		if (session.offline || !network.online) {
+			return errorResult<T>(new ApiError(0, 'network', "Can't reach your server.", true));
 		}
 	}
 

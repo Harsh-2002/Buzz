@@ -115,9 +115,9 @@ func (s *Store) LoadState(ctx context.Context, epoch, userID string, nowMS int64
 	}
 
 	recent, err := querySlots(ctx, tx, slotSelect+`
-		WHERE s.state = 'ended'
+		WHERE s.state = 'ended' AND s.epoch = ?
 		ORDER BY s.start_at_ms DESC
-		LIMIT 5`)
+		LIMIT 5`, epoch)
 	if err != nil {
 		return nil, err
 	}

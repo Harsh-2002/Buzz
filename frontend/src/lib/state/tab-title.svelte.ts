@@ -1,4 +1,5 @@
 import { player } from '#lib/state/player.svelte.ts';
+import { partySession } from '#lib/state/party-session.svelte.ts';
 import { session } from '#lib/state/session.svelte.ts';
 import { TabTitleController, composeNowPlaying, trackArtist } from '#lib/state/tab-title.ts';
 
@@ -27,6 +28,11 @@ export function startTabTitle(): () => void {
 	observer.observe(document.head, { childList: true, subtree: true, characterData: true });
 	const stopEffects = $effect.root(() => {
 		$effect(() => {
+			if (session.signedIn && partySession.room?.source === 'queue' && partySession.currentTrack) {
+				const track = partySession.currentTrack;
+				controller.setNowPlaying(composeNowPlaying(track.title, track.artist?.name ?? ''));
+				return;
+			}
 			const item = session.signedIn && !player.leased ? player.current : null;
 			controller.setNowPlaying(item ? composeNowPlaying(item.title, trackArtist(item)) : null);
 		});

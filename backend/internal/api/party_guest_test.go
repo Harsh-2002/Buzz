@@ -53,7 +53,7 @@ func TestPrivateRoomRejectsGuestsLikeUnknownRooms(t *testing.T) {
 	}
 	created := decodeInto[map[string]json.RawMessage](t, data)
 	if got := jsonKeys(t, created["room"]); !slices.Equal(got, []string{
-		"entries", "host", "id", "limits", "members", "name", "playback", "radioListeningAllowed",
+		"context", "entries", "host", "id", "limits", "members", "name", "playback", "radioListeningAllowed",
 		"revision", "settings", "source", "visibility", "you",
 	}) {
 		t.Fatalf("private snapshot keys = %v", got)
@@ -147,7 +147,7 @@ func TestGuestCapabilitiesAndCreateContract(t *testing.T) {
 	created, roomPath := e.createGuestRoom(host, nil)
 	room := created.Room
 	if room.Name != "Listening room" || room.Visibility != "public" || !room.Host ||
-		!room.Settings.MembersCanAdd || len(room.Members) != 1 || room.Members[0].Kind != "member" || room.Members[0].Name != "Demo A" {
+		!room.Settings.MembersCanAdd || !room.Settings.MembersCanControl || len(room.Members) != 1 || room.Members[0].Kind != "member" || room.Members[0].Name != "Demo A" {
 		t.Fatalf("public room snapshot = %+v", room)
 	}
 	if room.Guest == nil || room.Guest.Joined != 0 || room.Guest.Max != 6 || room.Guest.ExpiresAt == nil {
@@ -237,7 +237,7 @@ func TestGuestJoinSnapshotAndPrivacy(t *testing.T) {
 	// Snapshot privacy: exact key sets and no identity anywhere.
 	body := e.expect(guest, http.MethodGet, roomPath+"/guest", nil, 200, "")
 	if got := jsonKeys(t, body); !slices.Equal(got, []string{
-		"entries", "guestAudio", "id", "limits", "members", "name", "playback", "radioListeningAllowed",
+		"entries", "guestAudio", "id", "limits", "members", "name", "permissions", "playback", "radioListeningAllowed",
 		"revision", "source", "visibility", "you",
 	}) {
 		t.Fatalf("guest snapshot keys = %v", got)
@@ -267,7 +267,8 @@ func TestGuestJoinSnapshotAndPrivacy(t *testing.T) {
 		t.Fatalf("guest artist = %v, host %v", snapshot.Entries[0].Artist, track.Artist)
 	}
 	if guestHostOnline(snapshot) || snapshot.Visibility != "public" ||
-		!snapshot.GuestAudio.Enabled || snapshot.GuestAudio.Mode != "room" || snapshot.Limits.Guests != 6 || snapshot.Limits.Members != 8 || snapshot.Limits.Entries != 50 {
+		!snapshot.GuestAudio.Enabled || snapshot.GuestAudio.Mode != "room" || snapshot.Limits.Guests != 6 || snapshot.Limits.Members != 8 || snapshot.Limits.Entries != 500 ||
+		!snapshot.Permissions.Add || !snapshot.Permissions.ControlPlayback {
 		t.Fatalf("guest snapshot = %+v", snapshot)
 	}
 	// The guest sees who is in the room, the host marked, itself included.

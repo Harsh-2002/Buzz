@@ -568,7 +568,9 @@ test.describe('Devices (Play on)', () => {
 				}
 			});
 			await desktop.page.goto(`/party?room=${room.id}`);
-			await desktop.page.getByRole('button', { name: /^(Listen|Listen on this device)$/ }).click();
+			await expect(desktop.page.locator('.party-hub')).toBeVisible();
+			await expect(desktop.page.locator('.player .title')).toHaveText('Glass Meridian');
+			await desktop.page.locator('.player .play').click();
 
 			await expect
 				.poll(async () => (await snapshotOf(phone)).devices.find((d) => d.id === desktopId)?.mode, {

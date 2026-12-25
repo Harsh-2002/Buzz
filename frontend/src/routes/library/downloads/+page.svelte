@@ -264,7 +264,7 @@
 													<button
 														class="row-hit"
 														type="button"
-														disabled={player.leased}
+														disabled={player.lockedByParty}
 														tabindex="-1"
 														aria-hidden="true"
 														onclick={() =>
@@ -306,7 +306,7 @@
 							<button
 								class="row-hit"
 								type="button"
-								disabled={player.leased}
+								disabled={player.lockedByParty}
 								tabindex="-1"
 								aria-hidden="true"
 								onclick={() => void player.playDownloadedTrack(song.trackId)}

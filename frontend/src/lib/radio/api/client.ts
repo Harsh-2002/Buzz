@@ -126,12 +126,37 @@ export class RadioApi {
 			headers.set(this.csrfHeader, this.csrfToken);
 		}
 
-		const response = await this.fetchImpl(url, {
-			...init,
-			credentials: 'same-origin',
-			cache: 'no-store',
-			headers
-		});
+		const callerSignal = init.signal;
+		const controller = new AbortController();
+		let timedOut = false;
+		const abortFromCaller = () => controller.abort(callerSignal?.reason);
+		if (callerSignal) {
+			if (callerSignal.aborted) abortFromCaller();
+			else callerSignal.addEventListener('abort', abortFromCaller, { once: true });
+		}
+		const timer = setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, 8_000);
+		let response: Response;
+		try {
+			response = await this.fetchImpl(url, {
+				...init,
+				signal: controller.signal,
+				credentials: 'same-origin',
+				cache: 'no-store',
+				headers
+			});
+		} catch (error) {
+			if (timedOut) throw new RadioApiError(0, 'timeout', 'The station took too long to respond.');
+			if (callerSignal?.aborted && error instanceof DOMException && error.name === 'AbortError') {
+				throw error;
+			}
+			throw error;
+		} finally {
+			clearTimeout(timer);
+			callerSignal?.removeEventListener('abort', abortFromCaller);
+		}
 
 		if (!response.ok) {
 			let body: ApiErrorBody | undefined;
@@ -196,6 +221,7 @@ export class RadioEventStream {
 	private cursor: string | null;
 	private source: EventSource | null = null;
 	private retryTimer: ReturnType<typeof setTimeout> | null = null;
+	private stableTimer: ReturnType<typeof setTimeout> | null = null;
 	private attempts = 0;
 	private disposed = false;
 
@@ -228,8 +254,14 @@ export class RadioEventStream {
 		this.source = source;
 
 		source.onopen = () => {
-			this.attempts = 0;
 			this.handlers.onOpen?.();
+			// An open that immediately drops is not a healthy connection:
+			// only reset the backoff after the stream has stayed open.
+			if (this.stableTimer) clearTimeout(this.stableTimer);
+			this.stableTimer = setTimeout(() => {
+				this.stableTimer = null;
+				this.attempts = 0;
+			}, 5_000);
 		};
 
 		source.onerror = (event) => {
@@ -312,6 +344,10 @@ export class RadioEventStream {
 	}
 
 	private closeSource(): void {
+		if (this.stableTimer) {
+			clearTimeout(this.stableTimer);
+			this.stableTimer = null;
+		}
 		if (!this.source) return;
 		this.source.onopen = null;
 		this.source.onerror = null;

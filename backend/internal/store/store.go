@@ -488,6 +488,7 @@ func (s *Store) migrate(ctx context.Context) error {
 			created_at INTEGER NOT NULL DEFAULT 0,
 			expires_at INTEGER NOT NULL,
 			members_can_add INTEGER NOT NULL DEFAULT 1,
+			members_can_control INTEGER NOT NULL DEFAULT 1,
 			guest_audio INTEGER NOT NULL DEFAULT 0,
 			playback_entry_id TEXT NOT NULL DEFAULT '',
 			playback_playing INTEGER NOT NULL DEFAULT 0,
@@ -502,7 +503,8 @@ func (s *Store) migrate(ctx context.Context) error {
 			guest_minted_at INTEGER NOT NULL DEFAULT 0,
 			guest_max INTEGER NOT NULL DEFAULT 6,
 			saved_at INTEGER NOT NULL DEFAULT 0,
-			down_at INTEGER NOT NULL DEFAULT 0
+			down_at INTEGER NOT NULL DEFAULT 0,
+			context_json TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS party_rooms_expires ON party_rooms(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS party_room_members (
@@ -712,7 +714,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.addAppearanceModeColumns(ctx); err != nil {
 		return err
 	}
-	return s.addPartyRadioSourceColumn(ctx)
+	if err := s.addPartyRadioSourceColumn(ctx); err != nil {
+		return err
+	}
+	if err := s.addPartyMembersCanControlColumn(ctx); err != nil {
+		return err
+	}
+	return s.addPartyContextColumn(ctx)
 }
 
 // addAppearanceModeColumns adds appearance_preferences.mode/mode_set when a

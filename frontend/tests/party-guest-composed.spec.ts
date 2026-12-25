@@ -121,7 +121,7 @@ test('composed: a guest joins from a shared link, follows the room, and is remov
 		const { roomId, copied } = await createGuestRoomInUi(host, 'Composed guests');
 		const guestUrl = guestUrlFor(host.origin, copied);
 		const panel = host.page.locator('[data-guest-panel]');
-		// createGuestRoomInUi already opened the Invite sheet to read the link.
+		await expect(host.page.locator('.party-hub')).toBeVisible();
 		await expect(panel.locator('[data-guest-count]')).toHaveText('0 of 6 guests');
 
 		const guest = await guestCtx.newPage();
@@ -156,13 +156,10 @@ test('composed: a guest joins from a shared link, follows the room, and is remov
 		await guest.reload();
 		await expect(guest.getByRole('heading', { level: 1, name: 'Composed guests' })).toBeVisible();
 
-		await host.page.keyboard.press('Escape');
 		await member.getByRole('button', { name: 'Remove', exact: true }).click();
 		await member.getByRole('button', { name: 'Remove', exact: true }).last().click();
 		await expect(guest.getByRole('heading', { level: 1, name: 'You were removed' })).toBeVisible();
-		await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
 		await expect(panel.locator('[data-guest-count]')).toHaveText('0 of 6 guests');
-		await host.page.keyboard.press('Escape');
 
 		// Let back in: the same guest context (identity cookie and the
 		// original room cookie, nothing cleared) is offered the one-tap

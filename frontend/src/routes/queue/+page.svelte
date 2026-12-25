@@ -7,15 +7,18 @@
 	import { formatDuration, formatUpNextSummary } from '#lib/format.ts';
 	import RemoteQueueList from '#lib/components/RemoteQueueList.svelte';
 	import { player } from '#lib/state/player.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { devices } from '#lib/devices/store.svelte.ts';
 	import { playingOnLabel } from '#lib/devices/state.ts';
 	import { playlistDialogs } from '#lib/state/playlists.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 
-	let current = $derived(player.current);
-	let upcoming = $derived(player.upNext);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let partyCanControl = $derived(partySession.canControl);
+	let current = $derived(partyQueue ? partySession.currentItem : player.current);
+	let upcoming = $derived(partyQueue ? partySession.upNextItems : player.upNext);
 	// Controller mode: the queue belongs to the active device.
-	let ctrl = $derived(devices.remoteLive && !player.leased);
+	let ctrl = $derived(devices.remoteLive && !player.leased && !partySession.room);
 	let remoteEntry = $derived(devices.remoteCurrent);
 	let remoteUpcoming = $derived.by(() => {
 		const pb = devices.playback;
@@ -34,8 +37,10 @@
 			remoteUpcoming.map((item) => item.durationMs)
 		)
 	);
+	let currentDuration = $derived(partyQueue ? partySession.durationMs : player.durationMs);
+	let currentPosition = $derived(partyQueue ? partySession.positionMs : player.positionMs);
 	let progress = $derived(
-		player.durationMs > 0 ? Math.min(100, (player.positionMs / player.durationMs) * 100) : 0
+		currentDuration > 0 ? Math.min(100, (currentPosition / currentDuration) * 100) : 0
 	);
 	let summary = $derived(
 		formatUpNextSummary(
@@ -43,7 +48,11 @@
 			upcoming.map((item) => item.durationMs)
 		)
 	);
-	let hasPlayableUpcoming = $derived(upcoming.some((item) => player.isQueueItemAvailable(item)));
+	let hasPlayableUpcoming = $derived(
+		upcoming.some((item) =>
+			partyQueue ? Boolean(item.track) && !item.unavailable : player.isQueueItemAvailable(item)
+		)
+	);
 	let announcement = $state('');
 	let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -63,7 +72,18 @@
 			playlistDialogs.openSaveQueue(ids, devices.playback?.context?.title ?? 'Queue');
 			return;
 		}
-		if (!current || !session.canMutate) return;
+		if (!session.canMutate) return;
+		if (partyQueue) {
+			const ids = [current, ...upcoming]
+				.filter((item): item is NonNullable<typeof item> => Boolean(item?.track))
+				.map((item) => item.id)
+				.slice(0, 500);
+			if (ids.length > 0) {
+				playlistDialogs.openSaveQueue(ids, partySession.playContext?.title ?? 'Party queue');
+			}
+			return;
+		}
+		if (!current) return;
 		const ids = [current, ...upcoming].map((item) => item.id).slice(0, 500);
 		playlistDialogs.openSaveQueue(ids, player.playContext?.title ?? 'Queue');
 	}
@@ -159,18 +179,35 @@
 			<p>{current.subtitle}</p>
 			<div class="progress" aria-hidden="true"><span style={`transform:scaleX(${progress / 100})`}></span></div>
 			<p class="time">
-				{formatDuration(player.positionMs)} / {formatDuration(player.durationMs)}
-				{#if player.buffering} · Buffering…{/if}
+				{formatDuration(currentPosition)} / {formatDuration(currentDuration)}
+				{#if partyQueue}
+					{#if !partySession.live} · Reconnecting…{:else if partySession.audioProblem} · {partySession.audioProblem}{:else if !partySession.playing} · Paused{:else if !partySession.audioState || partySession.audioState === 'loading'} · Connecting…{/if}
+				{:else if player.buffering} · Buffering…{/if}
 			</p>
 		</div>
 		<button
 			class="play"
 			type="button"
-			aria-label={player.playing ? 'Pause' : player.trackEnded ? 'Replay' : 'Play'}
-			aria-busy={player.buffering}
-			onclick={() => void player.toggle()}
+			aria-label={partyQueue
+				? partySession.playing
+					? 'Pause'
+					: 'Play'
+				: player.playing
+					? 'Pause'
+					: player.trackEnded
+						? 'Replay'
+						: 'Play'}
+			aria-busy={partyQueue ? partySession.audioState === 'loading' : player.buffering}
+			disabled={!partyQueue && player.lockedByParty}
+			onclick={() => {
+				if (!partySession.room) {
+					void player.toggle();
+					return;
+				}
+				partySession.toggleForListener();
+			}}
 		>
-			<Icon name={player.playing ? 'pause' : 'play'} size={20} filled />
+			<Icon name={(partyQueue ? partySession.playing : player.playing) ? 'pause' : 'play'} size={20} filled />
 		</button>
 	</section>
 
@@ -186,25 +223,50 @@
 			>
 				Save queue
 			</button>
-			<ClearQueueButton
-				count={upcoming.length}
-				disabled={player.leased}
-				onconfirm={() => {
-					player.clearUpcoming();
-					announce('Cleared the queue.');
-				}}
-			/>
+			{#if !partyQueue}
+				<ClearQueueButton
+					count={upcoming.length}
+					disabled={player.leased}
+					onconfirm={() => {
+						player.clearUpcoming();
+						announce('Cleared the queue.');
+					}}
+				/>
+			{/if}
 		</div>
 		<QueueList
 			items={upcoming}
 			variant="page"
-			actionDisabled={player.leased}
+			actionDisabled={partyQueue ? !partyCanControl : player.leased}
 			onAnnounce={announce}
 		/>
 	{/if}
-	{#if upcoming.length === 0 || (player.trackEnded && !hasPlayableUpcoming)}
+	{#if !partyQueue && (upcoming.length === 0 || (player.trackEnded && !hasPlayableUpcoming))}
 		<p class="end" role="status">{player.queueEndText}</p>
 	{/if}
+	{#if partyQueue && upcoming.length === 0 && hasPlayableUpcoming === false && current}
+		<p class="end" role="status">
+			{partySession.playing ? 'This is the last song in the party queue.' : 'Party queue ended.'}
+		</p>
+	{/if}
+{:else if partyQueue && upcoming.length > 0}
+	<div class="queue-actions">
+		<button
+			class="button button--secondary"
+			type="button"
+			aria-label="Save queue as playlist"
+			disabled={!session.canMutate}
+			onclick={saveQueue}
+		>
+			Save queue
+		</button>
+	</div>
+	<QueueList
+		items={upcoming}
+		variant="page"
+		actionDisabled={!partyCanControl}
+		onAnnounce={announce}
+	/>
 {:else}
 	<StatePanel
 		title="Queue is empty"

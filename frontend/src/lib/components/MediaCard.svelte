@@ -88,7 +88,7 @@
 				type="button"
 				aria-label={`Play ${item.title}`}
 				aria-busy={collectionBusy}
-				disabled={player.leased}
+				disabled={player.lockedByParty}
 				onclick={() => void playCollection()}
 			>
 				<span class="badge" aria-hidden="true"><Icon name="play" size={16} filled /></span>

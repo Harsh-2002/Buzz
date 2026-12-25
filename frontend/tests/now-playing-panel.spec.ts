@@ -528,7 +528,9 @@ test('Related explains an offline connection and recovers', async ({ page }) => 
 	await expect(page.locator('.related-list li')).toHaveCount(4);
 });
 
-test('the Party room lease leaves a read-only panel with a clear note', async ({ page }) => {
+test('the shared Party player takes over Now Playing with live controls and party metadata', async ({
+	page
+}) => {
 	test.setTimeout(90_000);
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await signIn(page, e2eSecondUsername, e2eSecondPassword);
@@ -536,37 +538,27 @@ test('the Party room lease leaves a read-only panel with a clear note', async ({
 	const { roomId } = await leaseToPartyRoom(page);
 	try {
 		await page.goto(`/party?room=${roomId}`);
-		await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await page.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(page.locator('.listen [role="status"]')).toHaveText('Listening');
+		await expect(page.locator('.party-hub')).toBeVisible();
+		const bar = page.getByRole('region', { name: 'Player', exact: true });
+		await expect(bar.locator('.title')).toHaveText('Glass Meridian');
+		// Tapping the player's play button starts this device's room listener.
+		await bar.locator('.play').click();
+		await expect
+			.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => !audio.paused))
+			.toBe(true);
 		await page.locator('.player .meta').click();
 		await page.waitForURL('**/now-playing');
-		await expect(page.locator('.lease-note')).toContainText(
-			'A party is playing. Your queue is paused.'
-		);
-		await expect(page.locator('.lease-note').getByRole('link', { name: 'Open party' })).toBeVisible();
-		await expect(page.locator('.player .play')).toBeDisabled();
+		await expect(page.locator('.title-frame h2')).toHaveText('Glass Meridian');
+		await expect(page.locator('.lease-note')).toContainText('Shared party queue');
+		await expect(page.locator('.lease-note').getByRole('link', { name: 'Party' })).toBeVisible();
+		// Host controls stay live against the shared anchor, not a read-only personal queue.
+		await expect(page.locator('.player .play')).toBeEnabled();
+		await expect(page.locator('.player input[aria-label="Seek"]')).toBeEnabled();
 		await expect(page.getByRole('button', { name: 'Save queue as playlist' })).toBeEnabled();
-
-		await page.locator('.np-panel .row-more').first().click();
-		const menu = page.getByRole('menu', { name: /Queue options for/ });
-		await expect(menu.getByRole('menuitem', { name: 'Play', exact: true })).toBeDisabled();
-		await expect(menu.getByRole('menuitem', { name: 'Move down', exact: true })).toBeDisabled();
-		await expect(
-			menu.getByRole('menuitem', { name: 'Remove from queue', exact: true })
-		).toBeDisabled();
-		await expect(
-			menu.getByRole('menuitem', { name: 'Add to playlist…', exact: true })
-		).toBeEnabled();
-		await page.keyboard.press('Escape');
-
+		// Party recommendations are disabled while the shared room owns playback.
 		await page.getByRole('tab', { name: 'Related' }).click();
-		await expect
-			.poll(() => page.locator('.related-list li').count())
-			.toBeGreaterThan(0);
 		await expect(page.getByRole('button', { name: 'Play all', exact: true })).toBeDisabled();
 		await expect(page.locator('.related-row').first()).toBeDisabled();
-
 		await page.setViewportSize({ width: 1024, height: 600 });
 		await settle(page);
 		expect(
@@ -586,7 +578,6 @@ test('the Party room lease leaves a read-only panel with a clear note', async ({
 			.catch(() => undefined);
 	}
 });
-
 test.describe('touch input at 1024', () => {
 	test.use({
 		viewport: { width: 1024, height: 768 },

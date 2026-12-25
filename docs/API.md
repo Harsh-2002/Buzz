@@ -144,16 +144,17 @@ in JSON; never put it in an API query or path.
 | Route | Request and result |
 | --- | --- |
 | `GET /party/capabilities` | No session. Limits and defaults for the UI; see [Capabilities](#capabilities). |
-| `POST /party/rooms` | Optional `{name, visibility, guestAcknowledgement, guestLinkMinutes}`; see [Create a room](#create-a-room). Creates an empty, paused room; returns `201` with `{room, invite}`, plus the public-link fields for a public room. An account can host at most 2 live rooms; more returns `409 conflict`. |
+| `POST /party/rooms` | Optional `{name, visibility, guestAcknowledgement, guestLinkMinutes, source?, queue?}`; see [Create a room](#create-a-room). Creates an empty, paused room or atomically seeds its queue and playback; returns `201` with `{room, invite}`, plus the public-link fields for a public room. An account can host at most 2 live rooms; more returns `409 conflict`. |
 | `POST /party/rooms/{roomId}/join` | `{invite}` joins as a **member**, idempotently for the same session; returns the room snapshot. `invite` is the room's member invite, or, in a public room, the public link's invite (a signed-in user who opens a public link joins as a member). |
 | `GET /party/rooms/{roomId}` | Returns the member's room snapshot. |
 | `GET /party/rooms/{roomId}/events` | SSE: sends the current revision as an initial `revision` event, and then the latest revision after changes. Use the snapshot to recover after reconnect or a missed revision. Event data is a JSON integer. A `presence` event is also sent in a room that has had guests; see [Presence](#presence-and-revision). |
-| `POST /party/rooms/{roomId}/queue` | `{trackId, revision}` appends a song visible to the member who requests it; returns the new snapshot. |
-| `PUT /party/rooms/{roomId}/playback` | Any member (Jam: playback is not host-only; the guest twin is `PUT …/guest/playback`). `{entryId, playing, positionMs, revision, audioFormats?, ended?}` sets the current entry and playback anchor. `entryId` may be `null` only with `playing:false` and `positionMs:0`. A selected entry must be visible to the caller and either direct-playable in one of the caller's `audioFormats` (omitted means legacy MP3/AAC) or convertible by Jellyfin; otherwise `415 unsupported_media`. `ended:true` is a listener's end-of-stream hint: `entryId` must then name the room's current entry (`400 invalid_request` field `ended` when null, `409 conflict` when stale), and the server advances exactly as its auto-advance would, ignoring `playing`/`positionMs`. Returns the new snapshot. |
+| `POST /party/rooms/{roomId}/queue` | `{trackId, revision}` appends a song visible to the member who requests it; the single-add route refuses a song already current or waiting (`409 already_queued`, field `trackId`) and enforces the 500-entry cap (`409 conflict`). Returns the new snapshot. |
+| `POST /party/rooms/{roomId}/queue/batch` | Any member; `{revision, mode:"replace"\|"append"\|"next", trackIds, currentIndex?, positionMs?, playing?, context?, audioFormats?, source?}`. Atomically replaces, appends, or inserts after the current entry, with one revision bump/event/persist schedule under the room lock. Every `trackId` must be visible to the caller (`404` and no change otherwise), at most 500 entries, and duplicates are preserved as separate entries. `replace` with `[]` clears the queue, stops playback (`entryId:null`, paused, position `0`) and clears `context`. For `replace`, `currentIndex` defaults to `0` for a non-empty queue and may be `null` only with `playing:false` and `positionMs:0`; the selected entry must be playable with `audioFormats` (omitted means legacy MP3/AAC, else `415 unsupported_media`) before anything changes. `append` adds at the end; `next` inserts immediately after the current entry (or at the start when there is no current entry). `context` is sanitized; `replace` sets it (omitted becomes `null`), and `append`/`next` keep it unless supplied (`null` clears). Non-host `append`/`next` require `membersCanAdd`; non-host `replace` requires both `membersCanAdd` and `membersCanControl`; the host is always allowed. `source` accepts only `"queue"` and is host-only: a host `replace` while the room uses `radio` switches it to `queue` atomically; any other batch while `source` is `radio` is `409 conflict`. Returns the new snapshot. |
+| `PUT /party/rooms/{roomId}/playback` | Any member with `membersCanControl` (default true; the host is always allowed; the guest twin is `PUT …/guest/playback`). A non-host member gets `403 forbidden` when `membersCanControl` is off, before entry selection, visibility or audio checks (including `ended:true`). `{entryId, playing, positionMs, revision, audioFormats?, ended?}` sets the current entry and playback anchor. `entryId` may be `null` only with `playing:false` and `positionMs:0`. A selected entry must be visible to the caller and either direct-playable in one of the caller's `audioFormats` (omitted means legacy MP3/AAC) or convertible by Jellyfin; otherwise `415 unsupported_media`. `ended:true` is a listener's end-of-stream hint: `entryId` must then name the room's current entry (`400 invalid_request` field `ended` when null, `409 conflict` when stale), and the server advances exactly as its auto-advance would, ignoring `playing`/`positionMs`. Returns the new snapshot. |
 | `GET /party/rooms/{roomId}/entries/{entryId}/audio?formats=…&positionMs=…` | Current entry only. Negotiates the requesting member's playback path with their own Jellyfin session; no encode and no personal session. `formats` uses the `/playback/start` tokens (`mp3`, `aac-adts`, `aac-mp4`, `alac-mp4`, `flac`, `opus-ogg`, `vorbis-ogg`, `opus-webm`, `pcm-wav`); omitted means legacy MP3/AAC, present (even empty) is an explicit list. Returns `{entryId, mode: "direct"\|"progressive", contentType, basePositionMs, durationMs, streamUrl}`. `415 unsupported_media` applies to that member only; a non-current, unknown, or invisible entry is `404`. Members of a public room use these routes exactly like members of a private one. |
 | `GET\|HEAD /party/rooms/{roomId}/entries/{entryId}/stream?formats=…&positionMs=…` | Current entry only, via the member's own Jellyfin permissions. **Direct:** the original audio with `Accept-Ranges: bytes` and normal 200/206/416, ETag and If-Range. **Progressive:** Jellyfin's MP3 conversion from the offset (clamped to `duration − 5s`), `audio/mpeg`, `Accept-Ranges: none`, Range ignored. Both add `X-Party-Playback-Mode` and `X-Party-Base-Position-Ms`. `HEAD` never starts an encode. Creates no personal playback session or report. Room end, membership revocation, and entry replacement close open streams. Room audio has its own bounded limits, independent of personal playback: direct 16 total / 2 per member, progressive 8 total / 1 per member. |
 | `DELETE /party/rooms/{roomId}` | Host only. Ends the room for all members and guests and disconnects event streams; returns `204`. |
-| `PUT /party/rooms/{roomId}/settings` | Host only. `{revision, name?, membersCanAdd?, guestAudio?, visibility?, guestAcknowledgement?, guestLinkMinutes?}`; `name` is 1–40 trimmed characters without control characters. `guestAudio` is the phone-listening opt-in (see [Guest phone listening](#guest-phone-listening)); setting it true needs the room to end up public. Returns the snapshot. `visibility` is described in [Changing visibility](#changing-visibility). |
+| `PUT /party/rooms/{roomId}/settings` | Host only. `{revision, name?, membersCanAdd?, membersCanControl?, guestAudio?, visibility?, guestAcknowledgement?, guestLinkMinutes?}`; `name` is 1–40 trimmed characters without control characters. `membersCanControl` (default true) governs non-host member playback writes. `guestAudio` is the phone-listening opt-in (see [Guest phone listening](#guest-phone-listening)); setting it true needs the room to end up public. Returns the snapshot. `visibility` is described in [Changing visibility](#changing-visibility). |
 | `POST /party/rooms/{roomId}/invite` | Host only. Optional `{revision}`; a stale revision returns `409`. Rotates the **member** invite, bumps the room revision, and returns `{invite, revision}`. The old invite can no longer admit new members; current members stay. The public link is rotated separately. |
 | `DELETE /party/rooms/{roomId}/queue/{entryId}` | `{revision}` removes a queue entry. The host can remove any entry; a member only their own. Removing the current entry stops playback (`entryId:null`, paused, position `0`) and is host only. Returns the snapshot. |
 | `PUT /party/rooms/{roomId}/queue/{entryId}/position` | Host only. `{revision, index}` moves an entry to a zero-based index. Returns the snapshot. |
@@ -174,10 +175,11 @@ entry current, sets `playing:false` and `positionMs` to the entry's end
 playback write. A per-room timer is cancelled and re-armed on every
 playback or queue change and stopped when the room ends; a paused room
 never advances. The host leaving the page therefore never stalls the room.
-The no-duplicate rule covers the whole waiting region, not only adds: a
-reorder or a playback pick (including an `ended` advance) that would leave
-two copies of one song at or after the current entry is `409 conflict` and
-changes nothing.
+Duplicate tracks are preserved as separate entries (entry identity is the
+room entry ID). Only the single `POST …/queue` and guest `POST …/guest/queue`
+routes refuse a song that is already current or waiting; seeds, queue
+batches, reorders, playback picks and `ended` advances never refuse or
+reject duplicates for that reason.
 
 ### Restart behaviour
 
@@ -230,8 +232,9 @@ not the whole file.
     { "id": "mem_h", "name": "Alex", "host": true, "online": true, "kind": "member" },
     { "id": "mem_g", "name": "Sam", "host": false, "online": true, "kind": "guest" }
   ],
-  "settings": { "membersCanAdd": true },
-  "limits": { "members": 8, "entries": 50 },
+  "settings": { "membersCanAdd": true, "membersCanControl": true, "guestAudio": false },
+  "limits": { "members": 8, "entries": 500 },
+  "context": null,
   "entries": [],
   "playback": { "entryId": null, "playing": false, "positionMs": 0, "anchoredAt": "…", "serverTime": "…" },
   "guest": { "expiresAt": "2026-12-10T20:00:00Z", "joined": 1, "max": 6 }
@@ -257,13 +260,19 @@ not the whole file.
   public link's expiry; a link whose `expiresAt` has passed admits nobody and
   must be rotated. `joined` counts current guests; `max` is the guest cap (6).
   The invite is never included.
-- `settings` is `{membersCanAdd, guestAudio}` (`membersCanAdd` default `true`;
-  when `false` only the host may add songs, members and guests alike get
-  `403 forbidden`).
+- `settings` is `{membersCanAdd, membersCanControl, guestAudio}`
+  (`membersCanAdd` and `membersCanControl` default `true`; when
+  `membersCanAdd` is `false` only the host may add songs, members and guests
+  alike get `403 forbidden`; when `membersCanControl` is `false` non-host
+  playback writes get `403 forbidden` before entry/visibility/audio checks).
   `guestAudio` is the host's phone-listening switch: `true` from the moment
   a guest link is created (and `false` in a private room), until the host
   turns it off. It governs **guests** hearing the room on their own devices.
-- `limits` is `{members, entries}` (currently 8 and 50); guests count toward the
+- `context` is the member-only sanitized play context (`kind` allowlist, bounded
+  `id`/`title`/`href`, root-relative `href` only) or `null`. It is set by a
+  queue seed or batch and persisted across restarts; it is never included in a
+  guest snapshot.
+- `limits` is `{members, entries}` (currently 8 and 500); guests count toward the
   8 members. `entries` is ordered; an entry has `id`, `addedBy` (member ID, or
   `null` after that person left), `addedByName`, and `track` (a Track DTO when
   visible to the requesting member, otherwise `null`). `playback` contains
@@ -290,10 +299,11 @@ not the whole file.
 
 Behaviour after joining is identical for members and guests (a Jam): everyone
 hears the room on their own device, sees who is here, the current song and
-the queue with who added each song, can **add** songs (host-library search,
-no duplicates of a current-or-waiting song, at most 50 entries), **remove
-songs they added**, and **write playback** (play, pause, seek, skip, pick a
-song; last writer wins by revision). Reordering stays host-only, as do room
+the queue with who added each song, can **add** songs (host-library search;
+the single-add routes refuse a duplicate of a current-or-waiting song, batch
+edits preserve duplicates, at most 500 entries), **remove songs they added**,
+and **write playback** when `membersCanControl` is on (play, pause, seek, skip,
+pick a song; last writer wins by revision). Reordering stays host-only, as do room
 settings, members, invites, host transfer and ending the room. Guests reach
 this only through the guest routes below: never any library, catalog (beyond
 the bounded guest search of at most 20 string results), artwork, download,
@@ -342,7 +352,7 @@ fixed by the server (there is no setting):
   "guestRooms": true,
   "guestAudio": { "host": true, "room": true, "service": false },
   "maxGuests": 6,
-  "maxEntries": 50,
+  "maxEntries": 500,
   "minGuestLinkMinutes": 15,
   "guestLinkMinutes": 120,
   "maxGuestLinkMinutes": 240
@@ -364,10 +374,44 @@ the per-room guest cap. `Cache-Control: private, no-store`.
   "name": "Listening room",
   "visibility": "public",
   "guestLinkMinutes": 120,
-  "guestAcknowledgement": true
+  "guestAcknowledgement": true,
+  "source": "queue",
+  "queue": {
+    "trackIds": ["trk-101", "trk-102"],
+    "currentIndex": 0,
+    "positionMs": 0,
+    "playing": true,
+    "context": { "kind": "playlist", "id": "pl-3f9a1c2b7d4e", "title": "Late Night", "href": "/playlist/pl-3f9a1c2b7d4e" }
+  }
 }
 ```
 
+- `source` is `"queue"` (default) or `"radio"`; `"radio"` requires Live Radio to
+  be available (`503 unavailable` otherwise) and keeps a seeded queue paused
+  (no auto-advance) while the room plays the station. A member snapshot on a
+  radio room shows `source:"radio"` and its caller-specific
+  `radioListeningAllowed`; a guest snapshot shows `radioListeningAllowed:false`
+  and `guestAudio.enabled:false`.
+- `queue` is optional. Omitting it (or `null`) creates the empty, paused room as
+  before. When present, `trackIds` is required and may contain 1–500 valid track
+  IDs (an empty array is allowed); every track is validated against the host's
+  live visibility before any room is created, and any hidden/unknown track is
+  `404 not_found` with no room, invite, public link or host-cap slot consumed.
+  Validation errors are `400 invalid_request` (bad `queue`/`trackIds`/`context`
+  or over 500 IDs), `400 invalid_id` (malformed track ID), `400 invalid_range`
+  (`currentIndex` out of bounds or negative `positionMs`) or `400
+  invalid_request` (`playing:true` without a current entry, or `currentIndex:null`
+  with `playing:true` or nonzero `positionMs`).
+- Seeded entries are attributed to the host, preserve duplicate track IDs as
+  separate entries, and appear with resolved `track` DTOs in the create response.
+  `currentIndex` defaults to `0` for non-empty `trackIds` and may be `null` for
+  no current entry only with `playing:false` and `positionMs:0`; `positionMs`
+  defaults to `0` and is clamped to the selected track's duration; `playing`
+  defaults to `false`. The anchor and context are stored, and a playing queue
+  arms the auto-advance timer before the response.
+- `context` is sanitized to the play-context allowlist and length bounds below;
+  a missing or invalid-kind context becomes `null`. It is stored in the room
+  and persisted across restarts (member snapshots only).
 - `visibility` is `"private"` (default) or `"public"`; anything else is `400
   invalid_request` with `field:"visibility"`.
 - For a **public** room `guestAcknowledgement` must be the boolean `true`, or the
@@ -500,9 +544,9 @@ holds at most one seat in a room.
 | `DELETE /party/rooms/{roomId}/guest/session` | Leave. Needs Origin and CSRF. Frees the seat, clears the room cookie (the identity stays), `204`. A missing or expired session is also `204` and clears the cookie. |
 | `GET /party/rooms/{roomId}/guest/entries/{entryId}/audio` and `GET\|HEAD …/stream` | Guest phone listening, only while the host switch is on; otherwise `409 in_person_only` for a valid guest, exactly as before. See [Guest phone listening](#guest-phone-listening). |
 | `GET /party/rooms/{roomId}/guest/search?q=…&limit=…` | Jam search. Cookie only (a safe read). `q` is 2–80 characters (`400 invalid_request` field `q`); `limit` defaults to 20 and is clamped to at most 20 (`400` field `limit` when not a positive integer). Runs with the **host seat's** upstream session and visibility. `200 {items:[{token,title,artist,album,durationMs}]}` — `artist`/`album` are explicit `null` when unknown, and `token` is an opaque room-scoped `gt_…` id. Rate limited to 30/min per guest session and 120/min per room (`429 rate_limited` with `Retry-After`). |
-| `POST /party/rooms/{roomId}/guest/queue` | `{token, revision}` (Origin + guest CSRF). Resolves the token server-side to a host-visible track (`404 not_found` for unknown, expired or foreign-room tokens) and appends it like a member add: the duplicate rule (`409 already_queued`, field `token`), the 50-entry cap (`409 conflict`), `membersCanAdd` (`403 forbidden` when off) and the revision rule (`409 conflict`) all apply. Returns the guest snapshot. |
+| `POST /party/rooms/{roomId}/guest/queue` | `{token, revision}` (Origin + guest CSRF). Resolves the token server-side to a host-visible track (`404 not_found` for unknown, expired or foreign-room tokens) and appends it like a single member add: the duplicate rule (`409 already_queued`, field `token`), the 500-entry cap (`409 conflict`), `membersCanAdd` (`403 forbidden` when off) and the revision rule (`409 conflict`) all apply. Returns the guest snapshot. |
 | `DELETE /party/rooms/{roomId}/guest/queue/{entryId}` | `{revision}` (Origin + guest CSRF). Removes an entry only if this guest added it and it is not the current entry (`403 forbidden` otherwise; unknown entry `404 not_found`, stale revision `409 conflict`). Returns the guest snapshot. |
-| `PUT /party/rooms/{roomId}/guest/playback` | `{entryId, playing, positionMs, revision, audioFormats?, ended?}` (Origin + guest CSRF). Exactly the member playback semantics above, with the playable check run through the host seat's session; returns the guest snapshot. |
+| `PUT /party/rooms/{roomId}/guest/playback` | `{entryId, playing, positionMs, revision, audioFormats?, ended?}` (Origin + guest CSRF). Exactly the member playback semantics above, except a guest requires `membersCanControl` (else `403 forbidden` before entry/visibility/audio work, including `ended`), with the playable check run through the host seat's session; returns the guest snapshot. |
 
 **Search tokens.** Each search result mints a fresh `gt_…` token (256 random
 bits, kept only as its SHA-256, per room). A token resolves only inside the
@@ -633,7 +677,8 @@ A separate DTO; it is never a filtered member snapshot.
     { "id": "mem_h", "name": "Alex", "kind": "member", "host": true, "online": true },
     { "id": "mem_g", "name": "Sam", "kind": "guest", "host": false, "online": true }
   ],
-  "limits": { "members": 8, "guests": 6, "entries": 50 },
+  "limits": { "members": 8, "guests": 6, "entries": 500 },
+  "permissions": { "add": true, "controlPlayback": true },
   "entries": [
     { "id": "entry_x", "title": "Song", "artist": "Artist", "durationMs": 214000,
       "by": "Sam", "mine": true }
@@ -661,6 +706,10 @@ A separate DTO; it is never a filtered member snapshot.
   remove them again after a reload. They carry **no** track, album, artist or
   genre IDs, no art, no member ID, no favorite or play state. A track that later becomes invisible keeps its captured
   strings until removed.
+- `permissions` mirrors the room settings: `add` is `settings.membersCanAdd` and
+  `controlPlayback` is `settings.membersCanControl`; a guest with
+  `controlPlayback:false` gets `403 forbidden` on guest playback writes,
+  including `ended`, before any entry/visibility/audio work.
 - `playback` is the same anchor as the member snapshot. `guestAudio.enabled`
   mirrors the host's opt-in. While it is `false`, `mode` is `"host"`, the
   message is the speaker line above and the guest page has no audio element.
@@ -867,13 +916,13 @@ content and **do** move `revision`. A **member's** presence still moves
 | 400 | `invalid_request`, `invalid_name` (`field:"name"`), `guest_ack_required` | Bad JSON, missing `invite`, name rules, an unknown `visibility`, a removed field, a public room without the acknowledgement |
 | 401 | `guest_session_expired` | No cookie, unknown, expired, idle, left, the room became private, or room ended. A live guest session survives a server restart, so a restart alone is not an answer here. When the presented cookie is one this server issued and its session ended for a known cause, the body also carries `error.reason`: `"private"`, `"ended"`, `"idle"` or `"restart_or_unknown"` (removed below). A missing, malformed or never-issued cookie, a cookie whose session was left or replaced by its own browser, and any cookie after the ring entry expires get the same body with **no** `reason`. The response clears the room cookie. |
 | 401 | `guest_removed` | The host removed this browser's session while the room is live; `error.reason` is `"removed"`. The cookie is kept, so the removal sticks; it is cleared when the room ends. If the ban itself has been evicted (see the bounded joined list) while the ring entry remains, the code falls back to `guest_session_expired` with `"reason":"removed"` and the cookie is cleared. |
-| 403 | `forbidden` | `Origin` is not exactly the deployment origin, the CSRF token is missing or wrong, `membersCanAdd` is off for a queue add, or a guest/ member tries to remove an entry that is not theirs (or, for a guest, the current entry) |
+| 403 | `forbidden` | `Origin` is not exactly the deployment origin, the CSRF token is missing or wrong, `membersCanAdd` is off for a queue add, `membersCanControl` is off for a playback write or non-host replace batch, `source` is supplied by a non-host, or a guest/member tries to remove an entry that is not theirs (or, for a guest, the current entry) |
 | 404 | `not_found` | Unknown, ended or private room; no live link, expired or wrong invite; barred identity or browser; session belongs to another room; unknown, expired or foreign guest search token; a track the host (guest routes) or caller (member routes) cannot see. One body for all. |
 | 405 | `method_not_allowed` | Any method but `GET` on `…/guest/events` (`Allow: GET`) |
 | 409 | `room_full` | 8 members or the guest cap reached (valid invite only) |
 | 409 | `name_taken` | Another guest currently in this room uses that name (valid invite only), or a rename collides |
 | 409 | `in_person_only` | Any guest audio request while the host's phone-listening switch is off |
-| 409 | `already_queued` | Queue add (member field `trackId`, guest field `token`) of a song already current or waiting |
+| 409 | `already_queued` | Single queue add (member field `trackId`, guest field `token`) of a song already current or waiting; batches, seeds, reorders and playback writes preserve duplicates |
 | 409 | `conflict` | Visibility or link state does not allow the change (already public, already private, rotate on a private room, no ban to lift); a stale room `revision` on any queue/playback write; a stale `ended` hint naming a song that is no longer current |
 | 413 | `body_too_large` | Over 16 KiB |
 | 429 | `rate_limited` | See limits; includes `Retry-After`. On `join`, also for a source over its failure budget; on `events`, for too many connects |
@@ -2957,7 +3006,9 @@ that logout deletes history.
 The queue, shuffle, repeat, volume, and play context are client state. There is
 no queue API. One `<audio>` element lives above the router; every control
 changes that element through the player store. A route change never creates a
-second element or restarts audio.
+second element or restarts audio. Party member snapshots carry a server-side
+copy of the sanitized play context and accept it in queue seeds/batches; the
+same sanitizer applies to Devices play context (see [Play context](#play-context)).
 
 ### Play context
 
@@ -2970,10 +3021,17 @@ second element or restarts audio.
 }
 ```
 
-`kind` is one of `album`, `playlist`, `search`, `shelf`, `download`, `similar`,
-or `queue`. `id` and `href` are optional. The Now Playing crumb shows
-`title`, falling back to `Queue`. Context is stored with the queue JSON and
-restored with it; a stale `href` may 404, which is a normal route state.
+`kind` is one of `album`, `playlist`, `search`, `shelf`, `songs`, `liked`,
+`artist`, `genre`, `download`, `similar`, or `queue`. `id` and `href` are
+optional. The Now Playing crumb shows `title`, falling back to `Queue`.
+Context is stored with the queue JSON and restored with it; a stale `href` may
+404, which is a normal route state. Server-side sanitization (Devices and
+Party) keeps only those kinds (an unknown kind makes the context `null`),
+bounds `title` and `href` to 200 runes and `id` to 128 characters of
+`[A-Za-z0-9_-]`, and keeps `href` only as a root-relative app path (absolute,
+protocol-relative, whitespace/control-character and backslash values are
+dropped). Party stores the sanitized context with the room (persisted) and
+shows it only to members, never to guests.
 Callers set:
 
 | Source | kind | title | href |

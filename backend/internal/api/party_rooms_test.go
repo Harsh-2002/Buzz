@@ -44,7 +44,7 @@ func TestPartyExpiryPresenceAndCoalescedSignal(t *testing.T) {
 	t.Cleanup(s.StopPartyRooms)
 	now := s.now()
 	room, invite := s.parties.create("host", "", "Demo A", now, partyRoomTTL)
-	if room.name != "Demo A's room" || !room.settings.MembersCanAdd {
+	if room.name != "Demo A's room" || !room.settings.MembersCanAdd || !room.settings.MembersCanControl {
 		t.Fatalf("new room = %+v", room)
 	}
 	if invite == room.inviteHash || !room.accepts(invite, s.now()) || room.accepts("bogus", s.now()) {
@@ -429,7 +429,7 @@ func TestPartyNamesAndLimits(t *testing.T) {
 	room, _ := s.parties.create("host", "", "Demo A", s.now(), partyRoomTTL)
 	snapshot := room.view("host").snapshot(nil, s.now())
 	if snapshot.Name != "Demo A's room" || snapshot.Limits.Members != maxPartyMembers ||
-		snapshot.Limits.Entries != maxPartyEntries || !snapshot.Settings.MembersCanAdd {
+		snapshot.Limits.Entries != maxPartyEntries || !snapshot.Settings.MembersCanAdd || !snapshot.Settings.MembersCanControl || snapshot.Context != nil {
 		t.Fatalf("snapshot defaults = %+v", snapshot)
 	}
 	if snapshot.Members[0].Name != "Demo A" || snapshot.You != snapshot.Members[0].ID || !snapshot.Host {

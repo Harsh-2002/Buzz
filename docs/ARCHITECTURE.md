@@ -1571,11 +1571,25 @@ volume and menu keep their own behaviour); on `/now-playing` it does nothing.
 - Queue navigates to `/queue` from content pages and focuses Up next on Now
   Playing. There is one queue surface, not two.
 - More holds Add to playlist, Go to album, Go to artist, Play similar, Save
-  queue as playlist, Autoplay continuation (checkbox), and Open queue, with
+  queue as playlist, Autoplay continuation (checkbox), Open queue, and a Party
+  entry (Open party in a room, otherwise Start a party), with
   arrow/Home/End/Escape and focus return.
-- Under the Party room lease, shuffle/repeat/seek/previous/play/next are
-  disabled with `aria-disabled` and `Party Room is controlling playback.`;
-  volume stays usable; playlist and Like actions stay available.
+- Inside a Party room the normal PlayerBar, Now Playing, Queue and library
+  actions become the shared room's UI; there is no second Party player,
+  queue, transport or seek surface. `party-session` adapts the room snapshot
+  to `QueueItem`s and registers a narrow `party-bridge` so `player`'s public
+  play/queue methods delegate to the room's batch endpoint
+  (`replace`/`append`/`next`, 500-entry cap, duplicate entries preserved)
+  while `player.lockedByParty` gates personal play actions by permission.
+  Shuffle/repeat are inert in a party; playback controls follow
+  `settings.membersCanControl`, adding follows `membersCanAdd` (host always
+  allowed). Entering a queue party pauses any hidden personal stream or
+  station; shuffling and playing a library collection from Radio preempts the
+  station and starts the device's listener. The Party lease ignores personal
+  queue edits, restores the saved personal queue and flags on release, and
+  never sends the personal play context to guests. When the host ends the
+  room, its shared queue is adopted back into the host's personal player at
+  the same anchor (paused stays paused).
 
 ### Playlists (desktop phase)
 
@@ -1670,8 +1684,11 @@ queue make the first added song the current, not-playing item without starting
 playback. Queue row menus resolve their entry against the live queue, so a row
 moved or removed while its menu is open cannot act on a different song. The
 Party room lease ignores personal
-shuffle/repeat and resumes saved state on release. Repeat one records a new
-history start per loop in Phase 1.5; the play-count inflation is accepted.
+shuffle/repeat, drives the shared queue through batch edits and server
+playback, and resumes saved state on release; while leased, personal queue
+mutations are routed to the party (`replace`/`append`/`next`, duplicates
+preserved, 500-entry cap). Repeat one records a new history start per loop in
+Phase 1.5; the play-count inflation is accepted.
 
 ## Party rooms: private and public (guests)
 
@@ -1703,12 +1720,18 @@ public guest origin, chat, artwork.
 
 **Jam model.** Private/public is only the authentication layer in front of
 one shared room; behaviour after joining is identical for members and
-guests. There is one queue and one playback anchor. Every seat hears the
-room on its own device, sees who is here and who added each song, can **add**
-songs (subject to the host's `membersCanAdd` switch and the no-duplicate
-rule for a current-or-waiting song), **remove songs it added**, and **write
-playback** — play, pause, seek, skip, pick a song — with last writer winning
-by room revision; no seat is "the" controller. Reordering and removing
+guests. There is one queue and one playback anchor. Every room offers a
+seeded/batch queue (up to **500** entries): `POST /party/rooms` may seed a
+queue atomically, and `POST …/queue/batch` replaces, appends or inserts next
+under one room lock with one revision bump, event and persisted snapshot.
+Duplicates are preserved as separate entries; only the single
+`POST …/queue` (member) and `POST …/guest/queue` routes refuse a song that
+is already current or waiting, keeping the one-click Add UX. Every seat hears
+the room on its own device, sees who is here and who added each song, can
+**add** songs (subject to the host's `membersCanAdd` switch), **remove songs
+it added**, and **write playback** when the host's `membersCanControl` switch
+is on (default true; play, pause, seek, skip, pick a song) with last writer
+winning by room revision; no seat is "the" controller. Reordering and removing
 another person's song stay host-only, as do settings, members, invites,
 host transfer and ending the room. The server, not any client, advances the
 queue: a per-room timer (re-armed on every playback or queue change,
@@ -1717,19 +1740,20 @@ position reaches the current entry's captured duration — unknown durations
 fall back to a generous 30 minutes — and at the end of the queue leaves the
 last entry current, paused, at its end position. A listener that reaches
 its stream's end first may send an `ended` hint on the playback write as a
-correction. So a host who leaves the page never stalls the room. The
-no-duplicate rule is an invariant of the waiting region, not just of adds:
-a reorder or playback pick that would leave two copies of one song at or
-after the current entry is refused (`409 conflict`), so played copies can
-never be moved back in next to their waiting twins. Guests
-reach the same actions only through the guest routes: search runs with the
-host seat's visibility and names results solely by opaque, room-scoped
-`gt_…` tokens stored server-side as hashes, so a guest can add songs
-without ever seeing a library or track identifier.
+correction. So a host who leaves the page never stalls the room. The member
+play context (`kind`, `id`, `title`, `href`) is sanitized by the shared
+Devices/Party sanitizer (kind allowlist, bounded fields, root-relative href
+only), stored on the room and persisted, and is never included in a guest
+snapshot; guests get only `permissions: {add, controlPlayback}` copied from
+the room settings. Guests reach the same actions only through the guest
+routes: search runs with the host seat's visibility and names results solely
+by opaque, room-scoped `gt_…` tokens stored server-side as hashes, so a guest
+can add songs without ever seeing a library or track identifier.
 
 **Rooms survive a restart.** Every committed room change (a revision bump)
 marks the room dirty; one writer goroutine snapshots dirty rooms under the
-lock and rewrites each room's full snapshot — header, members, entries,
+lock and rewrites each room's full snapshot — header (including
+`members_can_control` and the sanitized `context_json`), members, entries,
 joined/ban records and live guest sessions — to SQLite in a single
 transaction outside the lock, debounced (250 ms) so a burst is one write.
 Ends are urgent deletes, as are creation, bans/lifts, link changes, invite
@@ -1749,9 +1773,11 @@ paused at the position projected at the stop, so a party never plays into
 the void. `SIGKILL` loses at most the debounce window plus one atomic
 in-flight transaction. The tables are additive (`party_rooms`,
 `party_room_members`, `party_room_entries`, `party_room_joined`,
-`party_room_joined_cookies`, `party_room_guest_sessions`); row counts stay
-bounded by the live-room caps, ending a room deletes its rows, and restore
-plus the periodic sweep purge expired leftovers.
+`party_room_joined_cookies`, `party_room_guest_sessions`; the
+`members_can_control` and `context_json` columns are additive migrations on
+older databases); row counts stay bounded by the live-room caps, ending a
+room deletes its rows, and restore plus the periodic sweep purge expired
+leftovers.
 
 ### Principals
 
@@ -1909,9 +1935,9 @@ session of one account cannot hide the first.
 
 The room cookie is accepted by exactly these routes: guest `join` (optional, to
 resume), `session`, snapshot, `events`, `leave`, `search`, `queue` (add and
-delete-own), `playback`, and — only while the host's
-phone-listening switch is on — the guest audio negotiation and stream routes
-for the current and next entries. The
+delete-own), `playback` (only when `membersCanControl` is on), and — only
+while the host's phone-listening switch is on — the guest audio negotiation
+and stream routes for the current and next entries. The
 identity cookie by `join` and the three identity routes. Everything else, in
 particular the catalog, the member search route, art, favorites, playlists,
 personal playback, streams,
@@ -1923,9 +1949,11 @@ search, queue-add, playback and audio routes do call Jellyfin, and they do so
 only with the host seat's session, resolving tracks and entries server-side;
 search returns at most 20 display-string results behind opaque `gt_…` tokens,
 and every guest write is bounded by Origin, guest CSRF, the room revision,
-bans and expiry, and per-session/per-room rate limits.) Queue entries carry
-display strings captured when the adding seat queued the song, plus an opaque room entry
-ID; the joined list is host-only.
+bans and expiry, and per-session/per-room rate limits.) The guest snapshot
+also carries the two room permission bits as `permissions: {add,
+controlPlayback}`; it never carries the member-only `context`. Queue entries
+carry display strings captured when the adding seat queued the song, plus an
+opaque room entry ID; the joined list is host-only.
 
 ### Threat model summary
 
@@ -1939,7 +1967,7 @@ ID; the joined list is host-only.
 | Script injection reading the invite before the store takes it | No `'unsafe-inline'` for scripts: every inline script is allowed by its SHA-256 only, there is no `{@html}`, `eval` or inline handler, and the stash is read once | A same-origin script that is already allowed to run |
 | CSRF on guest mutations | Exact `Origin` plus per-session HMAC token; distinct labels for member and guest; the cookie-only identity routes require exact `Origin` | None known |
 | Room-session theft | Random 256-bit token, hash-only storage, `HttpOnly`, `Secure`, `__Host-`, short idle, room-bound | Malware on the guest device |
-| Party database disclosure | Persisted rooms hold only SHA-256 hashes of invites, links and cookies (256-bit preimages), app session IDs (identifiers, already in `sessions`) and display strings; no plaintext secret is ever written. `music.db` is already a secret backup (keys + encrypted tokens) | Anyone holding `music.db` can read room names, member/guest display names, queue titles/durations and who was banned — treat backups as secrets, as before |
+| Party database disclosure | Persisted rooms hold only SHA-256 hashes of invites, links and cookies (256-bit preimages), app session IDs (identifiers, already in `sessions`) and display strings/context; no plaintext secret is ever written. `music.db` is already a secret backup (keys + encrypted tokens) | Anyone holding `music.db` can read room names, member/guest display names, queue titles/durations, sanitized member play context and who was banned — treat backups as secrets, as before |
 | Identity theft or fixation | 256-bit server-minted value, hash-only storage, `HttpOnly`, `Secure`, `__Host-` (no subdomain can set it), never adopted from a client, grants only a remembered name | Malware or a shared browser profile: another person on that browser can join as the remembered name; "Not you? Change name" and Forget me |
 | Identity enumeration | 256-bit space; one `404` body for missing, malformed, unknown and expired; no room or ban information; 30/min per source; malformed values never reach the database | None known |
 | Ban evasion | Ban on the identity hash and the room-cookie hash; member bans on the Jellyfin account; records survive until the room ends; rotation | A person who forgets the identity, drops the room cookie and still holds a valid link is a new person: rotate the link |
@@ -1958,7 +1986,8 @@ ID; the joined list is host-only.
   current and next songs**, search the host-visible library in bounded
   string results, and steer the shared queue and playback while seated; the
   controls are the link lifetime, rotation, the private switch, banning, and
-  the host turning phone listening (and `membersCanAdd`) off. Guest audio is
+  the host turning phone listening (and `membersCanAdd` / `membersCanControl`)
+  off. Guest audio is
   bounded (2 streams per guest, 12 per room, 32 process-wide, 20 negotiations
   a minute per guest, 30 searches a minute per guest), but every guest stream
   is bytes the host's Jellyfin must serve — direct bytes cheaply, progressive
@@ -1996,20 +2025,29 @@ equal specificity the later rule wins, and the base two-column template used to
 outlive the hidden number and leave the text a 24 px column. The text column is
 at least 8 rem and never splits a word.
 
-The Party create form is one name field and one **Start a party** button:
-every party starts private, and there is no private/public choice to make.
-The lead says so plainly ("One queue, everyone listening together."). The
-Invite sheet that opens by itself right after creating carries both links:
-the **Party link** for Jellyfin accounts, and — created on demand — the
-**Link for people without an account**, with its acknowledgement and
-15 min–4 h lifetime. Once anyone is in, it is one party: the same
-screen, the same controls, whichever link brought them in. One vocabulary
-applies everywhere a person reads it — party, never room: **Start a
-party** (Play on sheet, lobby card and lobby button alike), **Join this
+The Party lobby starts or joins with no visibility choice: a **Start a party**
+card with an optional **Party name** and one button (starting promotes the
+current queue and playback, or the live station, into the room and keeps
+playing), and a **Join a party** card that opens a pasted invite link. The
+lobby lead says plainly "Invite people into your player and listen together."
+The `/party` room page is a normal-shell hub with four cards: **Invite**
+(the **Party link** for Jellyfin accounts and — created on demand — the
+**Link for people without an account** with its acknowledgement and
+15 min–4 h lifetime), **What everyone can do** (host switches for
+`membersCanControl` and `membersCanAdd`, both on by default, plus the
+Listening source switch between Queue and Live Radio), **People** (one list,
+with host moderation and joined history) and **Party settings** (rename,
+leave/end). There is no separate Party now-playing, queue or transport on the
+page: both signed-in host and members use the normal PlayerBar, Now Playing,
+Queue and library, and joining an invite is the listener gesture that starts
+that device's room audio and lands in Now Playing (or the hub when the queue
+is empty). Leaving the room or signing out releases the lease and drops the
+room. Anonymous guests keep their separate reduced shell below.
+One vocabulary applies everywhere a person reads it — party, never room:
+**Start a party** (Play on sheet, player menu, lobby button), **Join this
 party**, **Party settings**, **Leave party**, **End party**, a **Party
 name** field. API fields, routes (`/party?room=`) and internal names keep
 saying room; only the words a person sees changed.
-
 Each link section offers a quiet **Show QR code** action beside
 Share/Copy: an inline panel with a QR code for the exact string those
 actions use, so someone beside the host can scan and join (Spotify Jam
@@ -2023,10 +2061,8 @@ stops scanning) — at `min(15rem, 100%)`, labelled `QR code to join this
 party`, with the link still there as text and actions. The guest link's
 code appears only while the one-time link itself is on screen; the
 secret stays out of the address bar and logs exactly as before, and the
-code encodes the same string Copy/Share send. Party search results are
-the same shape: the whole result row is one explicit **Add** button
-(never a tap-to-play), queueing without starting local playback.
-
+code encodes the same string Copy/Share send. The member lobby's paste box
+pastes a public link and confirms joining as a member.
 ### Guest interface
 
 The guest page is a separate branch of the app, not a state of the member
@@ -2173,36 +2209,37 @@ service; public rooms need no switch).
 - **Host.** `GET /party/capabilities` supplies only lifetimes and caps
   (`guestRooms` is always true; privacy is a per-room choice, not a server
   switch). Create is a name and **Start a party**: every party starts
-  private, and its Invite sheet opens by itself. In that sheet the host
-  sees the **Party link** for Jellyfin accounts and a **Link for people
-  without an account** section: before a link exists it says only the party
-  link works right now and offers **Create link** (the contract's
-  acknowledgement sentence and a 15 min–4 h lifetime, default from the
-  server); once created it shows the link once (copy, or share where the
-  browser has it), its expiry and time left, guests joined of the cap,
-  **New link**, and **Turn off link** (confirming that people without an
-  account will be removed), plus the single **Listen on their phones**
-  switch beside them — on by default from the moment the link is created,
-  which is the `guestAudio` host switch, to be turned off only for an
-  in-person party playing on the room speaker. The link is held
+  private and lands on the hub. In the hub's **Invite** card the host
+  sees the **Party link** for Jellyfin accounts (Share/Copy, Show QR code,
+  New link) and a **Link for people without an account** section: before a
+  link exists it says only the party link works right now and offers
+  **Create link** (the contract's acknowledgement sentence and a 15 min–4 h
+  lifetime, default from the server); once created it shows the link once
+  (copy, or share where the browser has it), its expiry and time left, guests
+  joined of the cap, **New link**, and **Turn off link** (confirming that
+  people without an account will be removed), plus the single **Listen on
+  their phones** switch beside them — on by default from the moment the link
+  is created, which is the `guestAudio` host switch, to be turned off only for
+  an in-person party playing on the room speaker. The link is held
   only in memory. It is dropped at its expiry, when the Party view closes, and
   on Done or a reload; it is not offered again. If the server builds the link
   from an address other than the one the host is using, the panel says so: a
   loopback default (`MUSIC_PUBLIC_ORIGIN` unset) is replaced by the address in
   the host's browser for copying and sharing, and any other mismatch keeps the
-  operator's address with a note to open it once before sharing. While it is
-  fresh it moves to the top of a one-column page and sits under the member
-  list on desktop. Below it, **Who joined** lists everyone from
+  operator's address with a note to open it once before sharing. The same
+  hub's People card lists everyone from
   `GET …/joined` — Member/Guest tags, first joined and last seen as relative
   times, an online dot — with Remove (ban) for people present and a collapsed
   **Removed** list whose **Let back in** lifts the ban; it re-reads on every
   revision. Guests appear in the member list with a **Guest** tag and Remove
   (no Make host). “Members can add songs” governs members **and guests**
   alike, and every seat — host, member or guest — listens on their own
-  device and writes the same playback; the host keeps only moderation,
-  settings, invites, reordering, other people's songs and ending the
-  room. The member room shows no host-device hints: songs advance on the
-  server whether or not the host is listening.
+  device and (while `membersCanControl` is on, default true) writes shared
+  playback; the host keeps moderation, settings, invites, reordering, other
+  people's songs and ending the room. Queue seeds and batch edits keep
+  duplicates as separate entries up to 500, while one-click Add still refuses
+  a current-or-waiting duplicate. The member room shows no host-device hints:
+  songs advance on the server whether or not the host is listening.
 
 ### Page policy
 
@@ -2404,9 +2441,9 @@ the trailing edge of the player bar from 1024 px. Top to bottom:
    rows while it holds the Party lease); tapping a row transfers playback
    with the position carried from the anchor. With no other device the
    section is the one honest line `No other devices`.
-3. **Party** — one quiet `Start a party` action that calls the existing
-   `partySession.create` store action and navigates to the party (the
-   lobby flow is unchanged and reachable as before). While this client is
+3. **Party** — one quiet `Start a party` action that calls
+   `startPartyFromCurrentPlayer` (promotes the current queue/station and
+   starts listening) and navigates to the hub. While this client is
    in a party (member or host) the section is a party card instead — party
    name, `N listening`, `Invite` (copies the host invite, else opens the
    party) and `Leave party`/`End party` through the existing handlers — and the

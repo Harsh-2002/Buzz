@@ -20,23 +20,42 @@
 
 	// Controller mode: another device is the active player and every control
 	// here dispatches to it. Local mode reads the player exactly as before.
-	let ctrl = $derived(devices.remoteLive);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let partyCurrent = $derived(partyQueue ? partySession.currentItem : null);
+	let partyCanControl = $derived(partySession.canControl);
+	let activeCurrent = $derived(partyQueue ? partyCurrent : player.current);
+	let ctrl = $derived(devices.remoteLive && !partySession.room);
 	let listeningToRadio = $derived(radio.player.audioElement !== null);
+	let partyRadioRoom = $derived(partySession.room?.source === 'radio');
 	let stationBar = $derived(
-		listeningToRadio || (!partySession.room && (devices.stationNeedsGesture || devices.station !== null))
+		listeningToRadio ||
+			partyRadioRoom ||
+			(!partySession.room && (devices.stationNeedsGesture || devices.station !== null))
 	);
-	let partyRadio = $derived(listeningToRadio && !hasStationOutput());
+	let partyRadio = $derived(Boolean(partyRadioRoom || (listeningToRadio && !hasStationOutput())));
 	let stationTrack = $derived(radio.listeningSlot?.track ?? null);
 	let radioPlaying = $derived(radio.player.playing || radio.player.status === 'loading' ||
 		radio.player.status === 'negotiating' || radio.player.status === 'buffering' ||
 		radio.player.status === 'reconnecting');
 	let remoteCurrent = $derived(devices.remoteCurrent);
-	let dispHasTrack = $derived(player.hasTrack || (ctrl && remoteCurrent !== null));
+	let dispHasTrack = $derived(
+		partyQueue ? Boolean(partyCurrent) : player.hasTrack || (ctrl && remoteCurrent !== null)
+	);
 	let title = $derived(
-		ctrl && remoteCurrent ? remoteCurrent.title : player.displayTitle
+		partyQueue
+			? (partyCurrent?.title ?? 'Nothing playing')
+			: ctrl && remoteCurrent
+				? remoteCurrent.title
+				: player.displayTitle
 	);
 	let deviceLine = $derived.by(() => {
 		if (devices.notice) return devices.notice;
+		if (partyQueue) {
+			if (!partySession.live) return 'Reconnecting…';
+			if (partySession.audioProblem) return partySession.audioProblem;
+			if (!partySession.leased && partySession.playing) return 'Tap play to listen';
+			return partyCanControl ? '' : 'Listening only';
+		}
 		if (!ctrl) return '';
 		if (devices.connection === 'reconnecting') return 'Reconnecting…';
 		if (devices.pendingTransfer?.blocked) {
@@ -49,23 +68,37 @@
 		return label;
 	});
 	let subtitle = $derived(
-		ctrl
-			? remoteCurrent?.subtitle || 'Song'
-			: player.hasTrack
-				? player.displaySubtitle
-				: 'Choose a track'
+		partyQueue
+			? (partyCurrent?.subtitle ?? 'Party')
+			: ctrl
+				? remoteCurrent?.subtitle || 'Song'
+				: player.hasTrack
+					? player.displaySubtitle
+					: 'Choose a track'
 	);
 	let dispDuration = $derived(
-		ctrl ? (devices.remoteTrack?.durationMs ?? remoteCurrent?.durationMs ?? 0) : player.durationMs
+		partyQueue
+			? partySession.durationMs
+			: ctrl
+				? (devices.remoteTrack?.durationMs ?? remoteCurrent?.durationMs ?? 0)
+				: player.durationMs
 	);
-	let dispPosition = $derived(ctrl ? devices.remotePositionMs : player.positionMs);
-	let dispPlaying = $derived(ctrl ? devices.remotePlaying : player.playing);
-	let dispShuffle = $derived(ctrl ? (devices.playback?.shuffle ?? false) : player.shuffle);
-	let dispRepeat = $derived(ctrl ? (devices.playback?.repeat ?? 'off') : player.repeat);
+	let dispPosition = $derived(
+		partyQueue ? partySession.positionMs : ctrl ? devices.remotePositionMs : player.positionMs
+	);
+	let dispPlaying = $derived(
+		partyQueue ? partySession.playing : ctrl ? devices.remotePlaying : player.playing
+	);
+	let dispShuffle = $derived(
+		partyQueue ? false : ctrl ? (devices.playback?.shuffle ?? false) : player.shuffle
+	);
+	let dispRepeat = $derived(
+		partyQueue ? 'off' : ctrl ? (devices.playback?.repeat ?? 'off') : player.repeat
+	);
 	let progress = $derived(
 		dispDuration > 0 ? Math.min(100, (dispPosition / dispDuration) * 100) : 0
 	);
-	let buffered = $derived(Math.max(progress, ctrl ? 0 : player.bufferedPercent));
+	let buffered = $derived(Math.max(progress, ctrl || partyQueue ? 0 : player.bufferedPercent));
 	let metaLabel = $derived(
 		dispHasTrack ? `Open Now Playing: ${title}` : 'Open Now Playing. Nothing playing.'
 	);
@@ -74,7 +107,17 @@
 	let repeatLabel = $derived(
 		dispRepeat === 'all' ? 'Repeat: all' : dispRepeat === 'one' ? 'Repeat: one' : 'Repeat: off'
 	);
-	let leaseTitle = $derived(player.leased ? 'The party is controlling playback.' : undefined);
+	let leaseTitle = $derived(
+		partyQueue
+			? partyCanControl
+				? undefined
+				: 'Only the host controls playback.'
+			: player.leaseMode === 'party'
+				? 'The party is controlling playback.'
+				: player.leaseMode === 'station'
+					? 'Radio is playing. Your queue is paused.'
+					: undefined
+	);
 	let ctrlAway = $derived(Boolean(ctrl && devices.activeDevice && !devices.activeDevice.online));
 	let volumeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -101,6 +144,7 @@
 	}
 
 	function toggleShuffle(): void {
+		if (partyQueue) return;
 		if (ctrl) {
 			const next = !dispShuffle;
 			void devices.dispatch('set_shuffle', { value: next });
@@ -112,6 +156,7 @@
 	}
 
 	function cycleRepeat(): void {
+		if (partyQueue) return;
 		if (ctrl) {
 			const next = nextRepeatMode(dispRepeat);
 			void devices.dispatch('set_repeat', { value: next });
@@ -129,6 +174,10 @@
 	}
 
 	function seekTo(positionMs: number): void {
+		if (partyQueue) {
+			if (partyCanControl) void partySession.seek(positionMs);
+			return;
+		}
 		if (ctrl) {
 			void devices.dispatch('seek', { positionMs: Math.max(0, Math.round(positionMs)) }, {
 				optimistic: { positionMs: Math.max(0, Math.round(positionMs)) }
@@ -139,6 +188,10 @@
 	}
 
 	function togglePlay(): void {
+		if (partyQueue || partyRadioRoom) {
+			partySession.toggleForListener();
+			return;
+		}
 		if (ctrl) {
 			if (devices.remoteBlocked || devices.playback?.blocked) {
 				devices.showNotice(devices.activeDevice ? `Tap Play on ${devices.activeDevice.name}` : 'Tap Play there');
@@ -198,7 +251,7 @@
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
-		const leased = player.leased;
+		const leased = player.leased || partyQueue;
 		const onKey = (event: KeyboardEvent) => {
 			if (event.repeat || event.defaultPrevented) return;
 			if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -241,16 +294,28 @@
 				<span class="art" aria-hidden="true"><RadioArtwork track={stationTrack} /></span>
 				<span class="meta-text">
 					<span class="title">{stationTrack?.title ?? 'Radio'}</span>
-					<span class="subtitle">{!listeningToRadio && devices.station && !devices.isStationHere
-						? `${devices.station.playing ? 'Playing' : 'Paused'} on ${devices.activeDevice?.name ?? 'another device'}`
-						: stationTrack?.artist || 'Live station'}</span>
+					<span class="subtitle">{partyRadioRoom && !partySession.radioListening
+						? 'Tap to listen'
+						: !listeningToRadio && devices.station && !devices.isStationHere
+							? `${devices.station.playing ? 'Playing' : 'Paused'} on ${devices.activeDevice?.name ?? 'another device'}`
+							: stationTrack?.artist || 'Live station'}</span>
 				</span>
 			</a>
 			<div class="transport">
-				{#if devices.stationNeedsGesture || listeningToRadio || devices.isStationHere}
+				{#if devices.stationNeedsGesture || listeningToRadio || devices.isStationHere || partyRadioRoom}
 					<button class="icon-button play" type="button"
-						aria-label={devices.stationNeedsGesture ? 'Tap to listen' : radioPlaying ? 'Pause Radio' : 'Resume Radio'}
-						onclick={() => partyRadio ? toggleCurrentRadioOutput() : void toggleStationOutput()}>
+						aria-label={partyRadioRoom && !partySession.radioListening
+							? 'Tap to listen'
+							: devices.stationNeedsGesture
+								? 'Tap to listen'
+								: radioPlaying
+									? 'Pause Radio'
+									: 'Resume Radio'}
+						onclick={() => {
+							if (partyRadioRoom) partySession.toggleForListener();
+							else if (partyRadio) toggleCurrentRadioOutput();
+							else void toggleStationOutput();
+						}}>
 						<Icon name={radioPlaying ? 'pause' : 'play'} size={20} />
 					</button>
 				{/if}
@@ -277,7 +342,7 @@
 			max={Math.max(0, dispDuration)}
 			value={dispPosition}
 			step="1000"
-			disabled={!dispHasTrack || player.leased}
+			disabled={!dispHasTrack || (partyQueue ? !partyCanControl : player.leased)}
 			aria-label="Seek"
 			aria-valuetext={timeLabel}
 			style={`--seek-progress:${progress}%;--seek-buffered:${buffered}%`}
@@ -301,10 +366,10 @@
 						eager
 						crossfade
 					/>
-				{:else if player.current}
+				{:else if activeCurrent}
 					<Artwork
-						id={player.current.albumId ?? player.current.id}
-						src={player.current.artUrl}
+						id={activeCurrent.albumId ?? activeCurrent.id}
+						src={activeCurrent.artUrl}
 						eager
 						crossfade
 					/>
@@ -325,8 +390,8 @@
 				type="button"
 				aria-label="Shuffle"
 				aria-pressed={dispShuffle}
-				title={leaseTitle ?? (player.leased ? undefined : 'Shuffle (S)')}
-				disabled={player.leased}
+				title={leaseTitle ?? (player.leased || partyQueue ? undefined : 'Shuffle (S)')}
+				disabled={player.leased || partyQueue}
 				onclick={toggleShuffle}
 			>
 				<Icon name="shuffle" size={18} />
@@ -336,17 +401,18 @@
 				type="button"
 				aria-label="Previous"
 				title={leaseTitle}
-				disabled={!dispHasTrack || ctrlAway}
-				onclick={() => (ctrl ? void devices.dispatch('previous') : void player.previous())}
+				disabled={!dispHasTrack || ctrlAway || (partyQueue && !partyCanControl)}
+				onclick={() =>
+					partyQueue ? void partySession.previous() : ctrl ? void devices.dispatch('previous') : void player.previous()}
 			>
 				<Icon name="previous" size={20} />
 			</button>
 			<button
 				class="play"
 				type="button"
-				aria-label={dispPlaying ? 'Pause' : !ctrl && player.trackEnded ? 'Replay' : dispHasTrack ? 'Play' : 'Nothing to play'}
-				disabled={!dispHasTrack || ctrlAway || player.leaseMode === 'party'}
-				aria-busy={ctrl ? false : player.buffering}
+				aria-label={dispPlaying ? 'Pause' : !ctrl && !partyQueue && player.trackEnded ? 'Replay' : dispHasTrack ? 'Play' : 'Nothing to play'}
+				disabled={!dispHasTrack || ctrlAway}
+				aria-busy={ctrl ? false : partyQueue ? partySession.audioState === 'loading' : player.buffering}
 				title={ctrlAway ? 'Away' : leaseTitle}
 				onclick={togglePlay}
 			>
@@ -358,8 +424,15 @@
 				type="button"
 				aria-label="Next"
 				title={leaseTitle}
-				disabled={ctrl ? !ctrlAway && remoteCurrent !== null : !player.canAdvanceQueue}
-				onclick={() => (ctrl ? void devices.dispatch('next') : void player.next())}
+				disabled={
+					partyQueue
+						? !partyCanControl || !partySession.nextEntry
+						: ctrl
+							? !ctrlAway && remoteCurrent !== null
+							: !player.canAdvanceQueue
+				}
+				onclick={() =>
+					partyQueue ? void partySession.next() : ctrl ? void devices.dispatch('next') : void player.next()}
 			>
 				<Icon name="next" size={20} />
 			</button>
@@ -368,8 +441,8 @@
 				type="button"
 				aria-label={repeatLabel}
 				aria-pressed={dispRepeat !== 'off'}
-				title={leaseTitle ?? (player.leased ? undefined : `${repeatLabel} (R)`)}
-				disabled={player.leased}
+				title={leaseTitle ?? (player.leased || partyQueue ? undefined : `${repeatLabel} (R)`)}
+				disabled={player.leased || partyQueue}
 				onclick={cycleRepeat}
 			>
 				<Icon name="repeat" size={19} />
@@ -383,8 +456,8 @@
 			<span class="time">{formatDuration(dispPosition)} / {formatDuration(dispDuration)}</span>
 			{#if ctrl && devices.remoteTrack}
 				<HeartButton item={devices.remoteTrack} />
-			{:else if player.current?.track}
-				<HeartButton item={player.current.track} />
+			{:else if activeCurrent?.track}
+				<HeartButton item={activeCurrent.track} />
 			{/if}
 			<span class="volume-slot">
 				{#if ctrl}

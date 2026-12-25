@@ -12,7 +12,8 @@ func testPartyRoom(id string, expires time.Time) PartyRoomRecord {
 	return PartyRoomRecord{
 		ID: id, Name: "Listening room", HostID: "mem_host", Revision: 7, Presence: 3,
 		CreatedAt: expires.Add(-time.Hour), ExpiresAt: expires,
-		MembersCanAdd: true, GuestAudio: true,
+		MembersCanAdd: true, MembersCanControl: true, GuestAudio: true,
+		ContextJSON:     `{"kind":"playlist","id":"pl-1","title":"Mix","href":"/playlist/pl-1"}`,
 		PlaybackEntryID: "entry_a", PlaybackPlaying: true, PlaybackPositionMs: 1234,
 		PlaybackAnchoredAt: expires.Add(-2 * time.Hour),
 		InviteHash:         "invitehash",
@@ -64,7 +65,8 @@ func TestPartyRoomSaveLoadRoundTrip(t *testing.T) {
 	r := got[0]
 	if r.ID != want.ID || r.Name != want.Name || r.HostID != want.HostID || r.Revision != 8 ||
 		r.Presence != want.Presence || !r.CreatedAt.Equal(want.CreatedAt) || !r.ExpiresAt.Equal(expires) ||
-		!r.MembersCanAdd || !r.GuestAudio || r.PlaybackEntryID != "entry_a" || !r.PlaybackPlaying ||
+		!r.MembersCanAdd || !r.MembersCanControl || !r.GuestAudio || r.ContextJSON != want.ContextJSON ||
+		r.PlaybackEntryID != "entry_a" || !r.PlaybackPlaying ||
 		r.PlaybackPositionMs != 1234 || !r.PlaybackAnchoredAt.Equal(want.PlaybackAnchoredAt) ||
 		r.InviteHash != "invitehash" || !r.Public || !r.AutoName || r.HostLabel != "Demo A" ||
 		r.GuestHash != "guesthash" || !r.GuestExpiresAt.Equal(want.GuestExpiresAt) ||
@@ -181,5 +183,62 @@ func TestPartyMigrationIsAdditiveOnOldDatabase(t *testing.T) {
 	defer st2.Close()
 	if rooms, err := st2.LoadPartyRooms(ctx); err != nil || len(rooms) != 1 {
 		t.Fatalf("reopen rooms = %v, %v", len(rooms), err)
+	}
+}
+
+func TestPartyMigrationAddsControlAndContextToExistingRooms(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "music.db")
+	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`CREATE TABLE party_rooms (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		host_member_id TEXT NOT NULL,
+		revision INTEGER NOT NULL,
+		presence INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL DEFAULT 0,
+		expires_at INTEGER NOT NULL,
+		members_can_add INTEGER NOT NULL DEFAULT 1,
+		guest_audio INTEGER NOT NULL DEFAULT 0,
+		playback_entry_id TEXT NOT NULL DEFAULT '',
+		playback_playing INTEGER NOT NULL DEFAULT 0,
+		playback_position_ms INTEGER NOT NULL DEFAULT 0,
+		playback_anchored_at INTEGER NOT NULL DEFAULT 0,
+		invite_hash TEXT NOT NULL DEFAULT '',
+		public INTEGER NOT NULL DEFAULT 0,
+		auto_name INTEGER NOT NULL DEFAULT 0,
+		host_label TEXT NOT NULL DEFAULT '',
+		guest_hash TEXT NOT NULL DEFAULT '',
+		guest_expires_at INTEGER NOT NULL DEFAULT 0,
+		guest_minted_at INTEGER NOT NULL DEFAULT 0,
+		guest_max INTEGER NOT NULL DEFAULT 6,
+		saved_at INTEGER NOT NULL DEFAULT 0,
+		down_at INTEGER NOT NULL DEFAULT 0,
+		radio_source INTEGER NOT NULL DEFAULT 0
+	);
+	INSERT INTO party_rooms (id, name, host_member_id, revision, expires_at, members_can_add)
+	VALUES ('room_old', 'Old room', 'mem_host', 3, 9999999999999, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rooms, err := st.LoadPartyRooms(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rooms) != 1 {
+		t.Fatalf("rooms = %d, want 1", len(rooms))
+	}
+	if !rooms[0].MembersCanControl || rooms[0].ContextJSON != "" {
+		t.Fatalf("migrated defaults = control %t, context %q", rooms[0].MembersCanControl, rooms[0].ContextJSON)
 	}
 }

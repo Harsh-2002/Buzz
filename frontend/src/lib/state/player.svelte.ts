@@ -12,6 +12,7 @@ import { detectAudioFormats } from '#lib/audio/formats.ts';
 import { downloads } from '#lib/downloads/manager.svelte.ts';
 import { broadcast } from '#lib/state/broadcast.ts';
 import { stopStationPlayback } from '#lib/radio/index.ts';
+import { getPartyPlaybackBridge } from '#lib/state/party-bridge.ts';
 import { network } from '#lib/state/network.svelte.ts';
 import {
 	canAdvanceQueue,
@@ -388,6 +389,8 @@ class PlayerStore {
 
 	private sequence = 0;
 	private lastReportAt = 0;
+	private reportInFlight = false;
+	private reportQueued = false;
 	private retryCount = 0;
 	private stopInFlight: object | null = null;
 	private continuing = $state(false);
@@ -484,9 +487,44 @@ class PlayerStore {
 	get leased(): boolean {
 		return this.leaseOwner !== null;
 	}
+	/**
+	 * True once the element is actually running, including the short window
+	 * between audio.play() flipping paused and the async `play` event.
+	 */
+	get playbackActive(): boolean {
+		if (this.leaseOwner) return false;
+		return this.playing || Boolean(this.audio && !this.audio.paused && !this.audio.ended);
+	}
 
 	get leaseMode(): 'party' | 'station' | null {
 		return this.leaseOwner?.mode ?? null;
+	}
+
+	get partyActive(): boolean {
+		return Boolean(getPartyPlaybackBridge()?.active());
+	}
+
+	/**
+	 * Personal play actions are blocked when Party owns playback without
+	 * permission to replace the shared queue. With permission, the public
+	 * player methods delegate to the shared queue instead.
+	 */
+	get lockedByParty(): boolean {
+		const bridge = getPartyPlaybackBridge();
+		if (bridge?.active()) return !bridge.canReplaceQueue();
+		return this.leaseOwner?.mode === 'party';
+	}
+
+	/** Whether a queue-add action (single/multi) currently has somewhere to go. */
+	get canAddToQueue(): boolean {
+		const bridge = getPartyPlaybackBridge();
+		if (bridge?.active()) return bridge.canAppendQueue();
+		return !this.leaseOwner && !devices.remoteLive;
+	}
+
+	/** Personal queue edits and transport stay frozen under any lease. */
+	get personalQueueLocked(): boolean {
+		return this.leaseOwner !== null || devices.remoteLive;
 	}
 
 	get upNext(): QueueItem[] {
@@ -807,6 +845,16 @@ class PlayerStore {
 	 * when the upcoming set has not been edited in the meantime.
 	 */
 	setShuffle(enabled: boolean): void {
+		if (getPartyPlaybackBridge()?.active()) return;
+		if (this.leaseMode === 'station') {
+			// While Radio plays, remember the preference without touching the
+			// frozen queue. The next play action preempts Radio and applies it.
+			if (this.shuffle === enabled) return;
+			this.shuffle = enabled;
+			writeStoredValue(SHUFFLE_KEY, String(enabled));
+			this.persist();
+			return;
+		}
 		if (this.leaseOwner) return;
 		if (devices.remoteLive && !this.deviceApplyingRemote) {
 			void devices.dispatch('set_shuffle', { value: enabled });
@@ -847,6 +895,7 @@ class PlayerStore {
 
 	/** Repeat cycles off → all → one → off. */
 	setRepeat(mode: RepeatMode): void {
+		if (getPartyPlaybackBridge()?.active()) return;
 		if (this.leaseOwner) return;
 		if (devices.remoteLive && !this.deviceApplyingRemote) {
 			void devices.dispatch('set_repeat', { value: mode });
@@ -1443,7 +1492,8 @@ class PlayerStore {
 		startIndex = 0,
 		source: TrackSource = 'album',
 		positionMs = 0,
-		context?: PlayContext
+		context?: PlayContext,
+		shuffle = false
 	): Promise<void> {
 		const items = tracks.map((track) => queueItemFromTrack(track, source));
 		const album = source === 'album' ? tracks[0]?.album : null;
@@ -1457,16 +1507,45 @@ class PlayerStore {
 						href: `/album/${album.id}`
 					}
 				: defaultPlayContext(source));
-		await this.playQueue(items, startIndex, positionMs, inferred);
+		await this.playQueue(items, startIndex, positionMs, inferred, { shuffle });
 	}
 
 	async playQueue(
 		items: QueueItem[],
 		startIndex = 0,
 		positionMs = 0,
-		context?: PlayContext
+		context?: PlayContext,
+		options: { shuffle?: boolean } = {}
 	): Promise<void> {
 		if (items.length === 0) return;
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			if (!party.canReplaceQueue()) {
+				this.notice = 'Only the host controls playback.';
+				return;
+			}
+			const playable = items
+				.map((item, index) => ({ item, index }))
+				.filter(({ item }) => !item.unavailable);
+			if (playable.length === 0) {
+				this.notice = 'No playable songs.';
+				return;
+			}
+			const requested = Math.max(0, Math.min(startIndex, items.length - 1));
+			let selected = playable.findIndex(({ index }) => index >= requested);
+			if (selected < 0) selected = 0;
+			await party.playTracks(
+				playable.map(({ item }) => item.id),
+				{
+					startIndex: selected,
+					positionMs,
+					context,
+					shuffle: options.shuffle ?? false
+				}
+			);
+			return;
+		}
+		if (options.shuffle) this.setShuffle(true);
 		stopStationPlayback();
 		if (this.leaseOwner) return;
 		if (!(await this.ensureDevicePlayer('replace', { items, startIndex, context, positionMs }))) return;
@@ -1595,6 +1674,11 @@ class PlayerStore {
 	}
 
 	async playUpcoming(item: QueueItem): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			if (item.entryId) await party.playEntry(item.entryId);
+			return;
+		}
 		if (this.leaseOwner) return;
 		if (!(await this.ensureDevicePlayer('replace'))) return;
 		if (this.queue.indexOf(item) <= this.index || !this.isQueueItemAvailable(item)) return;
@@ -1688,7 +1772,6 @@ class PlayerStore {
 	}
 
 	async playDownloadedAlbum(albumId: string, startTrackId?: string): Promise<void> {
-		if (this.leaseMode === 'party') return;
 		const album = downloads.album(albumId);
 		if (!album) {
 			this.notice = 'This album is not downloaded.';
@@ -1775,7 +1858,6 @@ class PlayerStore {
 	}
 
 	async playDownloadedTrack(trackId: string): Promise<void> {
-		if (this.leaseMode === 'party') return;
 		const direct = downloads.trackDownload(trackId);
 		if (direct) {
 			const record = downloads.recordForRendition(direct.renditionId);
@@ -1844,6 +1926,7 @@ class PlayerStore {
 	}
 
 	async resume(): Promise<void> {
+		if (this.leaseMode === 'station') stopStationPlayback();
 		if (this.leaseOwner) return;
 		this.handoffTrace = true;
 		handoffMark('resume.press');
@@ -1958,6 +2041,11 @@ class PlayerStore {
 	}
 
 	async toggle(): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			party.toggleForListener();
+			return;
+		}
 		if (!this.audio || !this.current) return;
 		stopStationPlayback();
 		if (this.leaseOwner) return;
@@ -1985,6 +2073,11 @@ class PlayerStore {
 	}
 
 	async next(): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			await party.next();
+			return;
+		}
 		if (this.leaseOwner) return;
 		if (devices.remoteLive && !this.deviceApplyingRemote) {
 			await devices.dispatch('next');
@@ -2040,6 +2133,11 @@ class PlayerStore {
 	}
 
 	async previous(): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			await party.previous();
+			return;
+		}
 		if (this.leaseOwner) return;
 		if (devices.remoteLive && !this.deviceApplyingRemote) {
 			await devices.dispatch('previous');
@@ -2086,6 +2184,11 @@ class PlayerStore {
 	}
 
 	seek(positionMs: number): void {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			void party.seek(positionMs);
+			return;
+		}
 		if (this.leaseOwner) return;
 		if (devices.remoteLive && !this.deviceApplyingRemote) {
 			void devices.dispatch('seek', { positionMs: Math.max(0, Math.round(positionMs)) });
@@ -2121,6 +2224,13 @@ class PlayerStore {
 	}
 
 	async playNextTrack(track: Track): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			if (!party.canAppendQueue()) return;
+			await party.insertNextTracks([track.id]);
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			await devices.dispatch('queue_add', { trackId: track.id, at: 'next' });
 			return;
@@ -2138,6 +2248,12 @@ class PlayerStore {
 	}
 
 	async addToQueue(track: Track): Promise<void> {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			await party.appendTracks([track.id]);
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			await devices.dispatch('queue_add', { trackId: track.id, at: 'end' });
 			return;
@@ -2153,6 +2269,12 @@ class PlayerStore {
 	}
 
 	addQueueItem(item: QueueItem): void {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			void party.appendTracks([item.id]);
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			void devices.dispatch('queue_add', { trackId: item.id, at: 'end' });
 			return;
@@ -2190,6 +2312,12 @@ class PlayerStore {
 	}
 
 	removeAt(at: number): void {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			void party.removeAt(at);
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			const item = this.queue[at];
 			if (item) void devices.dispatch('queue_remove', { entryId: ensureEntryId(item) });
@@ -2209,6 +2337,12 @@ class PlayerStore {
 	}
 
 	move(at: number, direction: -1 | 1): void {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			void party.moveAt(at, direction);
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			const item = this.queue[at];
 			if (item) void devices.dispatch('queue_move', { entryId: ensureEntryId(item), index: at + direction });
@@ -2231,6 +2365,12 @@ class PlayerStore {
 	}
 
 	clearUpcoming(): void {
+		const party = getPartyPlaybackBridge();
+		if (party?.active()) {
+			void party.clearUpcoming();
+			return;
+		}
+		if (this.leaseOwner) return;
 		if (devices.remoteLive && devices.canControl && !this.deviceApplyingRemote) {
 			void devices.dispatch('queue_clear_upcoming');
 			return;
@@ -2244,6 +2384,8 @@ class PlayerStore {
 	}
 
 	async playSimilar(item: QueueItem): Promise<void> {
+		if (getPartyPlaybackBridge()?.active()) return;
+		if (this.leaseMode === 'station') stopStationPlayback();
 		if (this.leaseOwner) return;
 		if (!(await this.ensureDevicePlayer('replace'))) return;
 		const requestNumber = ++this.similarRequest;
@@ -2308,6 +2450,7 @@ class PlayerStore {
 	}
 
 	async resumeContinue(current: HomeContinue): Promise<void> {
+		if (this.leaseMode === 'station') stopStationPlayback();
 		if (this.leaseOwner) return;
 		const accountKey = session.accountKey;
 		if (!accountKey) return;
@@ -2929,6 +3072,7 @@ class PlayerStore {
 			await request<void>('/playback/stop', {
 				method: 'POST',
 				csrf: session.csrf,
+				timeoutMs: 3_000,
 				body: {
 					playSessionId: play.playSessionId,
 					sequence: this.sequence,
@@ -2974,14 +3118,20 @@ class PlayerStore {
 		const accountKey = session.accountKey;
 		const csrf = session.csrf;
 		const now = Date.now();
+		if (this.reportInFlight) {
+			if (force && !keepalive) this.reportQueued = true;
+			return;
+		}
 		if (!force && now - this.lastReportAt < 10_000) return;
 		this.lastReportAt = now;
 		this.sequence += 1;
+		this.reportInFlight = true;
 		try {
 			await request<void>('/playback/progress', {
 				method: 'POST',
 				csrf: session.csrf,
 				keepalive,
+				timeoutMs: 4_000,
 				body: {
 					playSessionId: play.playSessionId,
 					sequence: this.sequence,
@@ -3014,6 +3164,12 @@ class PlayerStore {
 						'This track is now playing somewhere else. Play it here to take over.'
 					);
 				}
+			}
+		} finally {
+			this.reportInFlight = false;
+			if (this.reportQueued && !this.leaseOwner) {
+				this.reportQueued = false;
+				void this.report(true, false);
 			}
 		}
 	}
@@ -3916,7 +4072,7 @@ class PlayerStore {
 	}
 
 	private async applyDeviceCommand(cmd: DeviceCommand): Promise<DeviceCommandOutcome> {
-		if (this.leaseOwner) return { status: 'rejected', reason: 'device_in_party' };
+		if (this.leaseMode === 'party') return { status: 'rejected', reason: 'device_in_party' };
 		if (cmd.kind === 'fence') {
 			await this.fenceToController();
 			return { status: 'applied' };

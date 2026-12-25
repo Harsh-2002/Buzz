@@ -253,7 +253,7 @@ test.describe('touch input', () => {
 			)
 		).toBe(false);
 
-		// Party controls: the room play button and Listen keep their idle fill after a tap.
+		// Shared Party player controls: a tap starts listening and leaves no sticky hover.
 		const origin = new URL(page.url()).origin;
 		const state = (await (await page.request.get('/api/v1/auth/state')).json()) as {
 			csrfToken: string;
@@ -287,50 +287,35 @@ test.describe('touch input', () => {
 				}
 			});
 			expect(playback.ok()).toBe(true);
-
 			await page.goto(`/party?room=${roomId}`);
-			await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
-			const roomPlay = page.locator('.room-play');
-			await expect(roomPlay).toBeEnabled();
-			const roomPlayIdle = await styles(roomPlay);
-			await roomPlay.tap();
-			await expect(roomPlay).toHaveAttribute('aria-label', 'Play party');
-			await page.waitForTimeout(350);
-			await expectIdle(roomPlay, roomPlayIdle);
-
-			const listen = page.locator('.listen-actions .button--primary').first();
-			await expect(listen).toBeEnabled();
-			await listen.tap();
-			await page.waitForTimeout(800);
-			const accent = await token(page, '--accent');
-			const surface = await token(page, '--surface');
-			const accentHover = await token(page, '--accent-hover');
-			const surfaceHover = await token(page, '--surface-hover');
-			const visibleListenButtons = page.locator('.listen-actions button:visible');
-			const count = await visibleListenButtons.count();
-			expect(count).toBeGreaterThan(0);
-			for (let index = 0; index < count; index += 1) {
-				const button = visibleListenButtons.nth(index);
-				const classes = (await button.getAttribute('class')) ?? '';
-				const current = await styles(button);
-				if (classes.includes('button--primary')) {
-					expect(current.background, 'primary idle fill').toBe(accent);
-					expect(current.background).not.toBe(accentHover);
-				} else if (classes.includes('button--secondary')) {
-					expect(current.background, 'secondary idle fill').toBe(surface);
-					expect(current.background).not.toBe(surfaceHover);
-				} else if (classes.includes('button--quiet')) {
-					expect(current.background, 'quiet idle fill').toBe('rgba(0, 0, 0, 0)');
-				}
-				expect(current.outlineStyle).toBe('none');
-				expect(current.scale).toBe('none');
-			}
+			await expect(page.locator('.party-hub')).toBeVisible();
+			const play = page.locator('.player .play');
+			await expect(play).toBeEnabled();
+			const playIdle = await styles(play);
+			const playBox = await play.boundingBox();
+			expect(playBox!.width).toBeGreaterThanOrEqual(44);
+			expect(playBox!.height).toBeGreaterThanOrEqual(44);
+			await play.tap();
+			await expect
+				.poll(() => page.locator('audio').evaluate((audio: HTMLAudioElement) => !audio.paused))
+				.toBe(true);
+			await page.waitForTimeout(400);
+			await expectIdle(play, playIdle);
+			// The hub's own action buttons keep 44px targets with no sticky fill.
+			const action = page.getByRole('button', { name: 'Create invite link', exact: true });
+			const actionBox = await action.boundingBox();
+			expect(actionBox!.height).toBeGreaterThanOrEqual(44);
+			const actionIdle = await styles(action);
+			await action.tap();
+			await expect(actionIdle.background).toBe(await token(page, '--surface'));
+			await page.waitForTimeout(300);
+			const actionAfter = await styles(page.getByRole('button', { name: 'New link', exact: true }));
+			expect(actionAfter.outlineStyle).toBe('none');
 		} finally {
 			await page.request.delete(`/api/v1/party/rooms/${roomId}`, { headers });
 		}
 	});
 });
-
 test.describe('desktop pointer', () => {
 	test('hover styling still applies where a real hover exists', async ({ page }) => {
 		test.setTimeout(90_000);

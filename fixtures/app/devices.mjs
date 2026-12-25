@@ -22,6 +22,9 @@ const NAME_MAX = 40;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const BROWSER_KEY_RE = /^[A-Za-z0-9._-]{8,128}$/;
 const KINDS = new Set(['phone', 'tablet', 'computer']);
+const CONTEXT_KINDS = new Set([
+	'album', 'playlist', 'search', 'shelf', 'songs', 'liked', 'artist', 'genre', 'download', 'similar', 'queue'
+]);
 const CONTROL_OR_FORMAT = /[\u0000-\u001f\u007f-\u009f\p{Cf}]/u;
 const SERVER_APPLIED = new Set([
 	'set_shuffle', 'set_repeat', 'set_autoplay',
@@ -465,16 +468,27 @@ export function createDevicesFixture(model, deps) {
 		return { base, kind };
 	}
 
+	function sanitizeContextHref(raw) {
+		if (typeof raw !== 'string') return '';
+		const href = raw.trim();
+		if (!href || [...href].length > 200) return '';
+		if (!href.startsWith('/') || href.startsWith('//') || href.includes('\\')) return '';
+		for (const ch of href) {
+			if (CONTROL_OR_FORMAT.test(ch) || /\s/u.test(ch)) return '';
+		}
+		return href;
+	}
+
 	function sanitizeContext(input) {
 		if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-		const out = {
-			kind: cleanComponent(input.kind ?? ''),
-			id: typeof input.id === 'string' && ID_RE.test(input.id) ? input.id : '',
+		const kind = cleanComponent(input.kind ?? '');
+		if (!CONTEXT_KINDS.has(kind)) return null;
+		return {
+			kind,
+			id: typeof input.id === 'string' && ID_RE.test(input.id.trim()) ? input.id.trim() : '',
 			title: cleanComponent(input.title ?? ''),
-			href: cleanComponent(input.href ?? '')
+			href: sanitizeContextHref(input.href)
 		};
-		if (!out.kind && !out.id) return null;
-		return out;
 	}
 
 	function sanitizeQueue(acct, entries, state, strict) {

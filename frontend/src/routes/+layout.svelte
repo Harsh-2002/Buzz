@@ -172,6 +172,7 @@
 		if (accountKey && accountKey !== previous) {
 			favorites.reset();
 			void player.restore(accountKey);
+			void partySession.restoreForAccount(accountKey);
 		} else if (accountKey) {
 			void downloads.activate(accountKey);
 		}

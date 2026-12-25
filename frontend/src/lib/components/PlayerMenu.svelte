@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import Icon from './Icon.svelte';
 	import { placePopover, scrollFade } from '#lib/actions/popover.ts';
 	import { portal } from '#lib/actions/portal.ts';
@@ -6,6 +7,9 @@
 	import type { Track } from '#lib/api/types.ts';
 	import { downloads } from '#lib/downloads/manager.svelte.ts';
 	import { network } from '#lib/state/network.svelte.ts';
+	import { partyLink } from '#lib/state/party.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
+	import { startPartyFromCurrentPlayer } from '#lib/state/party-start.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { playlistDialogs, playlistPicker } from '#lib/state/playlists.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -19,10 +23,12 @@
 	let actionNotice = $state<string | null>(null);
 	let busyPlaylist = $state(false);
 
-	let current = $derived(player.current);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let current = $derived(partyQueue ? partySession.currentItem : player.current);
 	let track = $derived(current?.track ?? null);
 	let downloadState = $derived(track ? downloads.trackState(track.id) : 'none');
 	let leased = $derived(player.leased);
+	let lockedByParty = $derived(player.lockedByParty);
 
 	const itemSelector =
 		'[role="menuitem"]:not([aria-disabled="true"]):not(:disabled), [role="menuitemcheckbox"]:not([aria-disabled="true"]):not(:disabled)';
@@ -58,9 +64,10 @@
 	}
 
 	async function addToPlaylist(): Promise<void> {
-		const item = player.current;
+		const item = partyQueue ? partySession.currentItem : player.current;
 		const accountKey = session.accountKey;
 		if (!item || !accountKey || !session.canMutate || busyPlaylist) return;
+		if (partyQueue && !item.track) return;
 		actionNotice = null;
 		busyPlaylist = true;
 		try {
@@ -76,11 +83,26 @@
 		}
 	}
 
+	async function startParty(): Promise<void> {
+		if (partySession.room || !session.canMutate || !network.online) return;
+		dismiss(true);
+		const created = await startPartyFromCurrentPlayer();
+		if (created) {
+			await goto(partyLink(window.location.origin, created.id).href);
+		} else {
+			await goto('/party');
+		}
+	}
 	function saveQueueAsPlaylist(): void {
-		const item = player.current;
+		const item = partyQueue ? partySession.currentItem : player.current;
 		if (!item || !session.canMutate) return;
-		const ids = [item, ...player.upNext].map((entry) => entry.id).slice(0, 500);
-		const sourceTitle = player.playContext?.title ?? 'Queue';
+		const upcoming = partyQueue ? partySession.upNextItems : player.upNext;
+		const ids = [item, ...upcoming]
+			.filter((entry) => !partyQueue || Boolean(entry.track))
+			.map((entry) => entry.id)
+			.slice(0, 500);
+		if (ids.length === 0) return;
+		const sourceTitle = (partyQueue ? partySession.playContext?.title : player.playContext?.title) ?? 'Queue';
 		dismiss(true);
 		playlistDialogs.openSaveQueue(ids, sourceTitle);
 	}
@@ -175,7 +197,7 @@
 					class="menu-item"
 					type="button"
 					role="menuitem"
-					disabled={!current || leased || !network.online}
+					disabled={!current || lockedByParty || Boolean(partySession.room) || !network.online}
 					onclick={() => {
 						if (current) choose(() => void player.playSimilar(current));
 					}}
@@ -233,7 +255,7 @@
 					class="menu-item"
 					type="button"
 					role="menuitem"
-					disabled={!current || !session.canMutate || busyPlaylist}
+					disabled={!current || (Boolean(partyQueue) && !current?.track) || !session.canMutate || busyPlaylist}
 					title={session.canMutate ? undefined : 'Connect to change'}
 					onclick={() => void addToPlaylist()}
 				>
@@ -255,7 +277,7 @@
 					type="button"
 					role="menuitemcheckbox"
 					aria-checked={player.autoplayContinuation}
-					disabled={leased}
+					disabled={leased || Boolean(partySession.room)}
 					onclick={() => player.setAutoplayContinuation(!player.autoplayContinuation)}
 				>
 					<Icon
@@ -268,6 +290,21 @@
 				<a class="menu-item" role="menuitem" href="/queue" onclick={() => dismiss(false)}>
 					<Icon name="queue" size={18} /> Open queue
 				</a>
+				{#if partySession.room}
+					<a class="menu-item" role="menuitem" href="/party" onclick={() => dismiss(false)}>
+						<Icon name="devices" size={18} /> Party room
+					</a>
+				{:else}
+					<button
+						class="menu-item"
+						type="button"
+						role="menuitem"
+						disabled={!session.canMutate || !network.online}
+						onclick={() => void startParty()}
+					>
+						<Icon name="devices" size={18} /> Start a party
+					</button>
+				{/if}
 				{#if actionNotice}
 					<p class="menu-note" role="status">{actionNotice}</p>
 				{/if}

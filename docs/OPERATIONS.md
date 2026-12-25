@@ -166,26 +166,29 @@ Read `docs/ARCHITECTURE.md` (Party rooms) before relying on public rooms.
 What a public room does: the host acknowledges that the link is for a private
 gathering and gets one link. A signed-in Jellyfin user who opens it joins as a
 normal member (own audio). A person without a Jellyfin account opens the same
-link, picks a name **once**, and follows the queue as a listen-only guest; the
-browser remembers the name for 180 days ("Join as Sam", **Forget me**). Audio for
-guests plays on the host's device by default; if the host turns on **Listen on
-their phones** in the room's guest-link panel, the current and next songs also
-stream to a guest's own phone through Music (the host's upstream Jellyfin
-session, authorised by the guest room cookie alone, capped at 2 streams per
-guest, 12 per room and 32 process-wide). Guests still never receive a Jellyfin
-session, library data or a Jellyfin account name (a member appears to guests under
-their profile name, or as "Listener" when they have none). The host sees everyone who joined, can remove
-and bar a person (a Jellyfin account, or a guest's remembered device), lift the
-bar, rotate the link, and switch the room back to private, which ends every guest
-session at once. A separate public guest origin and guest queue writes are
-not implemented.
+link, picks a name **once**, and joins as a guest (search behind opaque tokens,
+queue add/delete-own, and shared playback subject to the host's
+`membersCanAdd`/`membersCanControl` switches); the browser remembers the name
+for 180 days ("Join as Sam", **Forget me**). Audio for guests plays on the
+host's device when **Listen on their phones** is off; the switch is on from link
+creation, and the current and next songs stream to a guest's own phone through
+Music (the host's upstream Jellyfin session, authorised by the guest room
+cookie alone, capped at 2 streams per guest, 12 per room and 32 process-wide).
+Guests never receive a Jellyfin session, library data or a Jellyfin account name
+(a member appears to guests under their profile name, or as "Listener" when
+they have none). The host sees everyone who joined, can remove and bar a person
+(a Jellyfin account, or a guest's remembered device), lift the bar, rotate the
+link, turn member add or playback control off, and switch the room back to
+private, which ends every guest session at once. A separate public guest origin
+is not implemented.
 
-Fixed bounds (not configurable): 8 public rooms, 6 guests and 8 people per room, 64
-guest sessions, 32 guest event streams (2 per guest), guest phone-listening off
-by default with at most 2 audio streams per guest, 12 per room and 32 in total
-(20 audio negotiations a minute per guest), guest session idle 10
-minutes, room lifetime 4 hours, link lifetime 15 to 240 minutes (default 120), 64
-people in a room's joined list, 5000 remembered devices for 180 days idle.
+Fixed bounds (not configurable): 8 public rooms, 6 guests and 8 people per room,
+500 queue entries per room, 64 guest sessions, 32 guest event streams (2 per
+guest), guest phone-listening on from link creation with at most 2 audio
+streams per guest, 12 per room and 32 in total (20 audio negotiations a minute
+per guest), guest session idle 10 minutes, room lifetime 4 hours, link lifetime
+15 to 240 minutes (default 120), 64 people in a room's joined list, 5000
+remembered devices for 180 days idle.
 Join limits count failed attempts (a wrong, expired or missing link, an unknown or
 private room, a bad body or name, a barred device) apart from valid ones: a source
 may fail 10 times a minute (6 against one room) before it is refused for the
@@ -231,7 +234,9 @@ guests for a name again.
 
 **Room persistence.** Live rooms are written through to SQLite
 (`party_rooms` and its child tables: members, entries, joined/ban records and
-live guest sessions — hashes only, never a plaintext invite, link or cookie).
+live guest sessions — hashes only, never a plaintext invite, link or cookie;
+`party_rooms` also stores the `members_can_control` flag and sanitized
+member-only `context_json` as additive columns on older databases).
 A graceful restart (the normal deploy path) flushes synchronously, and the
 next start restores rooms, queues, playback, members, guests, bans and links
 before serving Party routes; a short outage continues playing seamlessly,
@@ -795,7 +800,8 @@ A rollback leaves the additive `rec_*` tables, the history (including the
 additive `history_events.segment_id` column), the `party_guest_identity`
 table, the Party room tables (`party_rooms`, `party_room_members`,
 `party_room_entries`, `party_room_joined`, `party_room_joined_cookies`,
-`party_room_guest_sessions`), the Devices tables (`devices`, `account_playback`,
+`party_room_guest_sessions`, with additive `members_can_control` and
+`context_json` columns on `party_rooms`), the Devices tables (`devices`, `account_playback`,
 `connect_command_log`), and the appearance mode columns
 (`appearance_preferences.mode`/`mode_set`, which default to System/unset on
 existing rows) in place; an older binary simply ignores tables and columns

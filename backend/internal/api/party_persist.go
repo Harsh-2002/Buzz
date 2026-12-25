@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -63,14 +64,37 @@ const (
 	partyRestoreShortOutage = 2 * time.Minute
 )
 
+func partyContextJSON(ctx *deviceContext) string {
+	if ctx == nil {
+		return ""
+	}
+	data, err := json.Marshal(ctx)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func partyContextFromJSON(raw string) *deviceContext {
+	if raw == "" {
+		return nil
+	}
+	var ctx deviceContext
+	if err := json.Unmarshal([]byte(raw), &ctx); err != nil {
+		return nil
+	}
+	return sanitizeDeviceContext(&ctx)
+}
+
 // snapshotPartyRoomLocked deep-copies a room into its persisted form.
 // The caller holds the party lock.
 func (p *partyRooms) snapshotPartyRoomLocked(room *partyRoom, savedAt, downAt time.Time) store.PartyRoomRecord {
 	rec := store.PartyRoomRecord{
 		ID: room.id, Name: room.name, HostID: room.host, Revision: room.revision,
 		Presence: room.presence, CreatedAt: room.createdAt, ExpiresAt: room.expiresAt,
-		MembersCanAdd: room.settings.MembersCanAdd, GuestAudio: room.settings.GuestAudio,
-		RadioSource:     room.source == partySourceRadio,
+		MembersCanAdd: room.settings.MembersCanAdd, MembersCanControl: room.settings.MembersCanControl,
+		GuestAudio: room.settings.GuestAudio, RadioSource: room.source == partySourceRadio,
+		ContextJSON:     partyContextJSON(room.context),
 		PlaybackPlaying: room.playback.Playing, PlaybackPositionMs: room.playback.PositionMs,
 		PlaybackAnchoredAt: room.playback.AnchoredAt, InviteHash: room.inviteHash,
 		Public: room.public, AutoName: room.autoName, HostLabel: room.hostLabel,
@@ -484,7 +508,11 @@ func (p *partyRooms) roomFromRecordLocked(rec store.PartyRoomRecord, now time.Ti
 	room := &partyRoom{
 		id: rec.ID, name: rec.Name, host: rec.HostID, revision: rec.Revision,
 		presence: rec.Presence, createdAt: rec.CreatedAt, expiresAt: rec.ExpiresAt,
-		settings:   partySettings{MembersCanAdd: rec.MembersCanAdd, GuestAudio: rec.GuestAudio},
+		settings: partySettings{
+			MembersCanAdd: rec.MembersCanAdd, MembersCanControl: rec.MembersCanControl,
+			GuestAudio: rec.GuestAudio,
+		},
+		context:    partyContextFromJSON(rec.ContextJSON),
 		inviteHash: rec.InviteHash, parties: p,
 		public: rec.Public, autoName: rec.AutoName, hostLabel: rec.HostLabel,
 		guestHash: rec.GuestHash, guestExpiresAt: rec.GuestExpiresAt, guestMintedAt: rec.GuestMintedAt,

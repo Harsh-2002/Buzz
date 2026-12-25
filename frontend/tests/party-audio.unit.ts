@@ -69,6 +69,7 @@ function snapshot(revision: number, playback: Partial<PartySnapshot['playback']>
 	return {
 		source: 'queue',
 		radioListeningAllowed: false,
+		context: null,
 		id: roomId,
 		name: 'Test room',
 		visibility: 'private',
@@ -76,8 +77,8 @@ function snapshot(revision: number, playback: Partial<PartySnapshot['playback']>
 		host: true,
 		you: 'member-a',
 		members: [{ id: 'member-a', name: 'Demo A', host: true, online: true, kind: 'member' }],
-		settings: { membersCanAdd: true, guestAudio: false },
-		limits: { members: 8, entries: 50 },
+		settings: { membersCanAdd: true, membersCanControl: true, guestAudio: false },
+		limits: { members: 8, entries: 500 },
 		entries: [
 			{ id: 'a', addedBy: 'member-a', addedByName: 'Demo A', track },
 			{ id: 'b', addedBy: 'member-a', addedByName: 'Demo A', track },

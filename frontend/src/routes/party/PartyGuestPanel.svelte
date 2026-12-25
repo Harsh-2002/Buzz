@@ -36,7 +36,7 @@
 		guestRooms: true,
 		guestAudio: { host: true, room: true, service: false },
 		maxGuests: 6,
-		maxEntries: 50,
+		maxEntries: 500,
 		minGuestLinkMinutes: 15,
 		guestLinkMinutes: 120,
 		maxGuestLinkMinutes: 240

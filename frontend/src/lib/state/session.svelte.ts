@@ -148,7 +148,9 @@ class SessionStore {
 		if (this.status !== 'signed_in') this.status = 'loading';
 		this.error = null;
 		try {
-			const state = await request<AuthState>('/auth/state');
+			// Boot must settle quickly even on a dead network so the shell can
+			// fail open to the persisted account or a usable sign-in screen.
+			const state = await request<AuthState>('/auth/state', { timeoutMs: 2500 });
 			if (generation !== this.stateGeneration) return;
 			this.auth = state;
 			this.offline = false;

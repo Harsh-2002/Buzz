@@ -90,18 +90,26 @@ export class RadioStore {
 	private refreshAgain = false;
 	private restartAfterRefresh = false;
 	private degradeAfterRefresh = false;
+	/** Incremented by live events so a slow GET snapshot cannot overwrite them. */
+	private stateVersion = 0;
 
 	get listeningSlot(): ProgramSlot | null {
 		const state = this.snapshot;
 		if (!state) return null;
+		const inside = (slot: ProgramSlot, at: number) =>
+			slot.state !== 'aborted' && at >= slot.startAtMs && at < slot.endAtMs;
 		const playhead = this.player.playheadTimeMs;
 		if (playhead === undefined || !Number.isFinite(playhead)) {
 			const target = this.nowMs - this.player.joinDelayMs;
-			if (state.current && target >= state.current.startAtMs) return state.current;
-			return state.recent.find((slot) => slot.startAtMs <= target && target < slot.endAtMs) ?? state.current;
+			if (state.current && inside(state.current, target)) return state.current;
+			const recent = state.recent.find((slot) => inside(slot, target));
+			if (recent) return recent;
+			return state.current && target < state.current.endAtMs ? state.current : null;
 		}
-		if (state.current && playhead >= state.current.startAtMs) return state.current;
-		return state.recent.find((slot) => slot.startAtMs <= playhead && playhead < slot.endAtMs) ?? state.current;
+		if (state.current && inside(state.current, playhead)) return state.current;
+		const recent = state.recent.find((slot) => inside(slot, playhead));
+		if (recent) return recent;
+		return state.current && playhead < state.current.endAtMs ? state.current : null;
 	}
 
 	get currentTrack(): Track | null {
@@ -486,12 +494,14 @@ export class RadioStore {
 	}
 
 	private handleProgramEvent(event: RadioEvent<ProgramChangedData>): void {
+		this.stateVersion += 1;
 		if (!this.applyProgramData(event.data)) {
 			this.scheduleStateRefresh(0);
 		}
 	}
 
 	private handleQueueEvent(event: RadioEvent<QueueChangedData>): void {
+		this.stateVersion += 1;
 		if (!this.applyQueueData(event.data)) {
 			this.scheduleStateRefresh(0);
 		}
@@ -504,12 +514,14 @@ export class RadioStore {
 	}
 
 	private handleStationEvent(event: RadioEvent<StationStatusData>): void {
+		this.stateVersion += 1;
 		if (!this.applyStationData(event.data)) {
 			this.scheduleStateRefresh(0);
 		}
 	}
 
 	private handleResetEvent(_event: RadioEvent<ResetData>): void {
+		this.stateVersion += 1;
 		this.connection = 'reconnecting';
 		this.connectionMessage = 'The station reset. Resyncing…';
 		this.closeStream();
@@ -546,6 +558,7 @@ export class RadioStore {
 
 		this.refreshInFlight = true;
 		const seq = this.connectSeq;
+		const version = this.stateVersion;
 		const restartStream = options.restartStream || this.restartAfterRefresh;
 		const degradeOnFailure = options.degradeOnFailure || this.degradeAfterRefresh;
 		this.restartAfterRefresh = false;
@@ -555,6 +568,12 @@ export class RadioStore {
 		try {
 			const state = await this.api.getState();
 			if (seq !== this.connectSeq || this.gated) return;
+			if (this.stateVersion !== version) {
+				// A live event arrived while this read was in flight; its state
+				// is newer than the response, so keep it and reconcile again.
+				this.scheduleStateRefresh(120);
+				return;
+			}
 			this.applyState(state);
 			if (restartStream) this.startStream(state.eventCursor);
 		} catch (error) {

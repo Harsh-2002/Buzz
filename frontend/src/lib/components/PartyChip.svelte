@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { radio } from '#lib/radio/index.ts';
 	import { partyLink } from '#lib/state/party.ts';
 	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { network } from '#lib/state/network.svelte.ts';
@@ -10,8 +11,18 @@
 	let online = $derived(network.online && !session.offline);
 	let onPartyRoute = $derived(page.url.pathname === '/party');
 	let show = $derived(Boolean(room && session.signedIn && !onPartyRoute));
+	let radioParty = $derived(room?.source === 'radio');
+	let audioActive = $derived(
+		radioParty
+			? partySession.radioListening && radio.player.playing
+			: partySession.listening && partySession.audioState === 'playing'
+	);
 	let audioLabel = $derived.by(() => {
 		if (!online) return 'Offline';
+		if (radioParty) {
+			if (!partySession.radioListening) return 'Tap to listen';
+			return radio.player.playing ? 'Listening' : 'Paused';
+		}
 		if (!partySession.leased) return '';
 		const playing = partySession.audioState === 'playing' || partySession.audioState === 'loading';
 		if (playing && partySession.listening) return 'Listening';
@@ -53,7 +64,7 @@
 	>
 		<span
 			class="bars"
-			class:playing={partySession.listening && partySession.audioState === 'playing'}
+			class:playing={audioActive}
 			aria-hidden="true"
 		>
 			<i></i><i></i><i></i>

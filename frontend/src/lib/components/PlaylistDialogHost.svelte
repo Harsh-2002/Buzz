@@ -20,6 +20,7 @@
 	let isPublic = $state(false);
 	let position = $state('1');
 	let busy = $state(false);
+	let generation = 0;
 	let error = $state<string | null>(null);
 	let conflictRevision = $state<string | null>(null);
 	let keyboardFocus = $state(true);
@@ -94,7 +95,10 @@
 	}
 
 	function close(restoreFocus = true): void {
-		if (busy) return;
+		// Dismissal is always local and immediate; a late network reply from a
+		// cancelled submit must not reopen or navigate this dialog.
+		generation += 1;
+		busy = false;
 		dialog?.close();
 		playlistDialogs.close(restoreFocus);
 	}
@@ -119,6 +123,8 @@
 		if (current.kind === 'move' && !validMove) return;
 		error = null;
 		busy = true;
+		const attempt = ++generation;
+		const currentAttempt = () => attempt === generation;
 		try {
 			if (current.kind === 'create') {
 				const summary = await playlists.create({
@@ -126,6 +132,7 @@
 					trackIds: current.trackIds,
 					isPublic: false
 				});
+				if (!currentAttempt()) return;
 				dialog?.close();
 				playlistDialogs.close(false);
 				if (current.after === 'navigate') {
@@ -147,6 +154,7 @@
 					isPublic,
 					revision: revisionOf(current.playlist as PlaylistDetail)
 				});
+				if (!currentAttempt()) return;
 				dialog?.close();
 				playlistDialogs.close(true);
 				if (
@@ -161,6 +169,7 @@
 				const playlist = current.playlist;
 				const onDetail = page.url.pathname === `/playlist/${playlist.id}`;
 				await playlists.remove(playlist.id, revisionOf(playlist as PlaylistDetail));
+				if (!currentAttempt()) return;
 				dialog?.close();
 				playlistDialogs.close(false);
 				playlists.notify('Playlist deleted.');
@@ -174,6 +183,7 @@
 					trackIds: current.trackIds,
 					isPublic: false
 				});
+				if (!currentAttempt()) return;
 				dialog?.close();
 				playlistDialogs.close(true);
 				playlists.notify(`Saved to ${summary.name}`, {
@@ -186,9 +196,11 @@
 				return;
 			}
 			await current.move(moveNumber - 1);
+			if (!currentAttempt()) return;
 			dialog?.close();
 			playlistDialogs.close(true);
 		} catch (cause) {
+			if (!currentAttempt()) return;
 			error = failure(cause);
 			if (cause instanceof ApiError && (cause.status === 409 || cause.status === 404)) {
 				playlists.refreshList();
@@ -198,18 +210,21 @@
 				}
 			}
 		} finally {
-			busy = false;
+			if (currentAttempt()) busy = false;
 		}
 	}
 
 	$effect(() => {
 		const current = request;
 		if (!current) {
+			generation += 1;
+			busy = false;
 			if (dialog?.open) dialog.close();
 			return;
 		}
 		error = null;
 		conflictRevision = null;
+		generation += 1;
 		busy = false;
 		if (current.kind === 'create') {
 			name = '';
@@ -264,7 +279,6 @@
 					class="icon-button close"
 					type="button"
 					aria-label="Close dialog"
-					disabled={busy}
 					onclick={() => close(true)}
 				>
 					<Icon name="close" size={20} />
@@ -342,7 +356,6 @@
 					class="button button--secondary"
 					type="button"
 					bind:this={cancelButton}
-					disabled={busy}
 					onclick={() => close(true)}
 				>
 					Cancel

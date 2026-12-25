@@ -38,14 +38,19 @@ export async function playArtistDetail(
 		tracks.push(...loaded.value.tracks);
 	}
 	if (tracks.length === 0) return 'empty';
-	// Shuffle first so the player keeps the original order to restore.
-	if (options.shuffle) player.setShuffle(true);
-	await player.playFromTracks(tracks, 0, 'queue', 0, {
-		kind: 'artist',
-		id: detail.id,
-		title: detail.name,
-		href: `/artist/${detail.id}`
-	});
+	await player.playFromTracks(
+		tracks,
+		0,
+		'queue',
+		0,
+		{
+			kind: 'artist',
+			id: detail.id,
+			title: detail.name,
+			href: `/artist/${detail.id}`
+		},
+		options.shuffle
+	);
 	return 'played';
 }
 
@@ -65,14 +70,19 @@ export async function playGenreDetail(
 	if (options.shouldContinue && !options.shouldContinue()) return 'stale';
 	if (loaded.state !== 'ok') return 'failed';
 	if (loaded.value.items.length === 0) return 'empty';
-	// Shuffle first so the player keeps the original order to restore.
-	if (options.shuffle) player.setShuffle(true);
-	await player.playFromTracks(loaded.value.items, 0, 'queue', 0, {
-		kind: 'genre',
-		id: detail.id,
-		title: detail.name,
-		href: `/genre/${detail.id}`
-	});
+	await player.playFromTracks(
+		loaded.value.items,
+		0,
+		'queue',
+		0,
+		{
+			kind: 'genre',
+			id: detail.id,
+			title: detail.name,
+			href: `/genre/${detail.id}`
+		},
+		options.shuffle
+	);
 	return 'played';
 }
 

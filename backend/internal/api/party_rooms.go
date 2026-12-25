@@ -18,7 +18,7 @@ import (
 const (
 	maxPartyRooms   = 16
 	maxPartyMembers = 8
-	maxPartyEntries = 50
+	maxPartyEntries = 500
 	// One account may host only a few live rooms, so a single session cannot
 	// reserve the global room map.
 	maxPartyRoomsPerHost = 2
@@ -104,6 +104,7 @@ type partyRoom struct {
 	members    []partyMember
 	settings   partySettings
 	source     partySource
+	context    *deviceContext
 	entries    []partyEntry
 	playback   partyPlayback
 	inviteHash string
@@ -175,6 +176,9 @@ type partyMember struct {
 
 type partySettings struct {
 	MembersCanAdd bool `json:"membersCanAdd"`
+	// MembersCanControl lets non-host members write the shared playback
+	// anchor (play, pause, seek, skip and the ended hint).
+	MembersCanControl bool `json:"membersCanControl"`
 	// GuestAudio is the host's phone-listening opt-in for guests. It is
 	// always present: false in a private room, true from the moment a guest
 	// link is created until the host turns it off.
@@ -211,6 +215,7 @@ type partyPlayback struct {
 type partyView struct {
 	source                partySource
 	radioListeningAllowed bool
+	context               *deviceContext
 	id                    string
 	name                  string
 	host                  string
@@ -236,6 +241,7 @@ type partySnapshot struct {
 	Members               []partyMemberDTO `json:"members"`
 	Settings              partySettings    `json:"settings"`
 	Limits                partyLimits      `json:"limits"`
+	Context               *deviceContext   `json:"context"`
 	Entries               []partyEntryDTO  `json:"entries"`
 	Playback              partyPlayback    `json:"playback"`
 	// Guest is present only for the host of a public room, and never carries
@@ -272,7 +278,7 @@ func (r *partyRoom) view(sessionID string) partyView {
 	}
 	view := partyView{
 		id: r.id, name: r.name, host: r.host, revision: r.revision,
-		source:   r.source,
+		source: r.source, context: clonePartyContext(r.context),
 		settings: r.settings, entries: slices.Clone(r.entries), playback: r.playback,
 		members: make([]partyMemberDTO, 0, len(r.members)),
 	}
@@ -320,28 +326,6 @@ func (r *partyRoom) guestCount() int {
 	return count
 }
 
-// partyWaitingDuplicate reports whether two entries at or after the current
-// entry carry the same track. Adds prevent this, but a reorder or a
-// playback pick can move a played copy back into the waiting region and
-// create it, so those writes check it too. With no current entry the whole
-// queue is the slice.
-func partyWaitingDuplicate(entries []partyEntry, current *string) bool {
-	start := 0
-	if current != nil {
-		if i := slices.IndexFunc(entries, func(e partyEntry) bool { return e.id == *current }); i >= 0 {
-			start = i
-		}
-	}
-	seen := make(map[string]struct{}, len(entries)-start)
-	for _, entry := range entries[start:] {
-		if _, dup := seen[entry.trackID]; dup {
-			return true
-		}
-		seen[entry.trackID] = struct{}{}
-	}
-	return false
-}
-
 // partyTrackQueued reports whether the track is already the current song or
 // still waiting. A song that has played and sits behind the current entry may
 // be added again; two copies ahead of the room's position may not.
@@ -364,10 +348,19 @@ func (v partyView) callerIsHost() bool {
 	return v.you != "" && v.you == v.host
 }
 
+func clonePartyContext(ctx *deviceContext) *deviceContext {
+	if ctx == nil {
+		return nil
+	}
+	copied := *ctx
+	return &copied
+}
+
 func (v partyView) snapshot(tracks map[string]partyTrack, now time.Time) partySnapshot {
 	out := partySnapshot{
 		Source: v.source.name(), RadioListeningAllowed: v.radioListeningAllowed,
-		ID: v.id, Name: v.name, Visibility: partyVisibilityName(v.public),
+		Context: clonePartyContext(v.context),
+		ID:      v.id, Name: v.name, Visibility: partyVisibilityName(v.public),
 		Revision: v.revision, Host: v.callerIsHost(), You: v.you, Guest: v.guestMeta,
 		Members: slices.Clone(v.members), Settings: v.settings,
 		Limits:  partyLimits{Members: maxPartyMembers, Entries: maxPartyEntries},
@@ -728,7 +721,7 @@ func (p *partyRooms) create(sessionID, userID, userName string, now time.Time, l
 	hostID := "mem_" + randomToken(16)
 	room := &partyRoom{
 		id: id, name: partyDefaultRoomName(userName), host: hostID, revision: 1,
-		settings:   partySettings{MembersCanAdd: true},
+		settings:   partySettings{MembersCanAdd: true, MembersCanControl: true},
 		playback:   partyPlayback{AnchoredAt: now.UTC()},
 		inviteHash: hashToken(invite), expiresAt: now.Add(lifetime), createdAt: now.UTC(),
 		streams: make(map[*partyStream]string), audio: make(map[*partyAudioStream]struct{}),

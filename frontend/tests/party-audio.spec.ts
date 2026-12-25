@@ -1,8 +1,6 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { isComposed } from './e2e-env.ts';
-
 test.skip(isComposed, 'Requires the fixture Party room and playback APIs.');
-
 interface RoomSnapshot {
 	id: string;
 	name: string;
@@ -11,16 +9,13 @@ interface RoomSnapshot {
 	entries: { id: string; track: { id: string; title: string } | null }[];
 	playback: { entryId: string | null; playing: boolean; positionMs: number };
 }
-
 interface RoomSeed {
 	room: RoomSnapshot;
 	invite: string;
 }
-
 function uniqueDevice(label: string): string {
 	return `party-audio-${label}-${Math.random().toString(36).slice(2, 10)}`;
 }
-
 async function signIn(context: APIRequestContext, origin: string, username: string): Promise<void> {
 	const response = await context.post('/api/v1/auth/password', {
 		headers: { Origin: origin },
@@ -28,18 +23,15 @@ async function signIn(context: APIRequestContext, origin: string, username: stri
 	});
 	expect(response.ok()).toBe(true);
 }
-
 async function csrfToken(context: APIRequestContext): Promise<string> {
 	const response = await context.get('/api/v1/auth/state');
 	expect(response.ok()).toBe(true);
 	const state = (await response.json()) as { csrfToken: string };
 	return state.csrfToken;
 }
-
 function writeHeaders(origin: string, token: string): Record<string, string> {
 	return { Origin: origin, 'X-CSRF-Token': token };
 }
-
 async function createRoom(context: APIRequestContext, origin: string): Promise<RoomSeed> {
 	const created = await context.post('/api/v1/party/rooms', {
 		headers: writeHeaders(origin, await csrfToken(context))
@@ -47,7 +39,6 @@ async function createRoom(context: APIRequestContext, origin: string): Promise<R
 	expect(created.status()).toBe(201);
 	return (await created.json()) as RoomSeed;
 }
-
 async function addTrack(
 	context: APIRequestContext,
 	origin: string,
@@ -63,7 +54,6 @@ async function addTrack(
 	expect(response.ok()).toBe(true);
 	return (await response.json()) as RoomSnapshot;
 }
-
 async function writePlayback(
 	context: APIRequestContext,
 	origin: string,
@@ -82,18 +72,15 @@ async function writePlayback(
 	expect(response.ok()).toBe(true);
 	return (await response.json()) as RoomSnapshot;
 }
-
 async function getRoom(context: APIRequestContext, roomId: string): Promise<RoomSnapshot> {
 	const response = await context.get(`/api/v1/party/rooms/${roomId}`);
 	expect(response.ok()).toBe(true);
 	return (await response.json()) as RoomSnapshot;
 }
-
 async function waitForHome(page: Page): Promise<void> {
 	await page.goto('/');
 	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 }
-
 /** Move the leased party element into its final second so ended fires. */
 async function runPartyTrackToEnd(page: Page): Promise<void> {
 	await page.locator('audio').evaluate((element) => {
@@ -104,7 +91,6 @@ async function runPartyTrackToEnd(page: Page): Promise<void> {
 		audio.currentTime = Math.max(0, audio.duration - 0.4);
 	});
 }
-
 async function audioState(page: Page): Promise<{
 	src: string | null;
 	paused: boolean;
@@ -120,7 +106,6 @@ async function audioState(page: Page): Promise<{
 		};
 	});
 }
-
 async function blockFormats(context: BrowserContext, pattern: RegExp): Promise<void> {
 	await context.addInitScript((source: string) => {
 		const blocked = new RegExp(source, 'i');
@@ -131,7 +116,31 @@ async function blockFormats(context: BrowserContext, pattern: RegExp): Promise<v
 		};
 	}, pattern.source);
 }
-
+function partyTitle(page: Page) {
+	return page.locator('.player .title');
+}
+async function openHub(page: Page, roomId: string): Promise<void> {
+	await page.goto(`/party?room=${roomId}`);
+	await expect(page.locator('.party-hub')).toBeVisible();
+	await expect(page.locator('.hub-head .page-header__meta')).toContainText('You’re in');
+	await expect(partyTitle(page)).not.toHaveText('Nothing playing');
+}
+async function listenFromBar(page: Page, roomId: string): Promise<void> {
+	await page.locator('.player .play').click();
+	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
+	expect((await audioState(page)).src).toContain(`/api/v1/party/rooms/${roomId}/`);
+}
+async function joinInvite(page: Page, roomId: string, invite: string): Promise<void> {
+	await page.goto(`/party?room=${roomId}#${invite}`);
+	await expect(page.getByRole('button', { name: 'Join this party', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Join this party', exact: true }).click();
+	// A room with a current song lands in the shared Now Playing view and
+	// starts listening from the join gesture.
+	await page.waitForURL('**/now-playing');
+	await expect.poll(async () => (await audioState(page)).src ?? '').toContain(
+		`/api/v1/party/rooms/${roomId}/`
+	);
+}
 test('Opus rooms play directly for a capable member and convert for a forced-compat member', async ({
 	browser,
 	baseURL
@@ -170,51 +179,41 @@ test('Opus rooms play directly for a capable member and convert for a forced-com
 			host.request, origin, token, seed.room.id, room.revision, entryId, true, 0, ['opus-ogg']
 		);
 		await signIn(compat.request, origin, 'demo-b');
-
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
+		await openHub(hostPage, seed.room.id);
 		const directPlan = hostPage.waitForResponse(
 			(response) => new URL(response.url()).pathname.endsWith('/audio')
 		);
 		const directStream = hostPage.waitForResponse(
 			(response) => new URL(response.url()).pathname.endsWith('/stream')
 		);
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
+		await listenFromBar(hostPage, seed.room.id);
 		const direct = (await (await directPlan).json()) as { mode: string };
 		expect(direct.mode).toBe('direct');
 		const directHeaders = (await directStream).headers();
 		expect(directHeaders['x-party-playback-mode']).toBe('direct');
 		expect(directHeaders['accept-ranges']).toBe('bytes');
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await expect.poll(async () => (await audioState(hostPage)).paused).toBe(false);
 		await waitForHome(compatPage);
-		await compatPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await compatPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(compatPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(compatPage.locator('.connection')).toContainText('listening');
 		const compatPlan = compatPage.waitForResponse(
 			(response) => new URL(response.url()).pathname.endsWith('/audio')
 		);
 		const compatStream = compatPage.waitForResponse(
 			(response) => new URL(response.url()).pathname.endsWith('/stream')
 		);
-		await compatPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
+		await joinInvite(compatPage, seed.room.id, seed.invite);
 		const converted = (await (await compatPlan).json()) as { mode: string; basePositionMs: number };
 		expect(converted.mode).toBe('progressive');
 		const convertedHeaders = (await compatStream).headers();
 		expect(convertedHeaders['x-party-playback-mode']).toBe('progressive');
 		expect(convertedHeaders['accept-ranges']).toBe('none');
-		await expect(compatPage.locator('.listen [role="status"]')).toHaveText('Listening');
 		await expect.poll(async () => (await audioState(compatPage)).paused).toBe(false);
-
 		// A queue-only revision refreshes the room but never restarts audio.
 		const beforeQueue = compatAudioRequests.length;
 		room = await getRoom(host.request, seed.room.id);
 		room = await addTrack(host.request, origin, token, seed.room.id, room.revision, 'trk-101');
 		await compatPage.waitForTimeout(700);
 		expect(compatAudioRequests.length).toBe(beforeQueue);
-
 		// A host seek reprojects and reloads the progressive stream.
 		room = await getRoom(host.request, seed.room.id);
 		await writePlayback(
@@ -228,8 +227,6 @@ test('Opus rooms play directly for a capable member and convert for a forced-com
 				})
 			)
 			.toBe(true);
-		await expect(compatPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
 		// A track this device cannot decode or convert gets the 415 copy only.
 		room = await getRoom(host.request, seed.room.id);
 		room = await addTrack(host.request, origin, token, seed.room.id, room.revision, 'trk-party-flac');
@@ -237,7 +234,7 @@ test('Opus rooms play directly for a capable member and convert for a forced-com
 		room = await writePlayback(
 			host.request, origin, token, seed.room.id, room.revision, locked.id, true, 0, ['flac']
 		);
-		await expect(compatPage.locator('.listen [role="status"]')).toHaveText(
+		await expect(compatPage.locator('.player .device-line')).toHaveText(
 			'This song can’t play on this device.'
 		);
 		await expect.poll(async () => (await audioState(compatPage)).src).toBeNull();
@@ -247,8 +244,7 @@ test('Opus rooms play directly for a capable member and convert for a forced-com
 		await compat.close();
 	}
 });
-
-test('room audio needs a Listen gesture and follows host pause, seek, next, and previous', async ({
+test('joining listens in the shared player and follows host pause, seek, next, and previous', async ({
 	browser,
 	baseURL
 }) => {
@@ -264,85 +260,49 @@ test('room audio needs a Listen gesture and follows host pause, seek, next, and 
 			personalRequests.push(path);
 		}
 	});
-
 	try {
 		await signIn(host.request, origin, 'demo-a');
 		const seed = await createRoom(host.request, origin);
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await expect(hostPage.getByRole('button', { name: 'Play party', exact: true })).toBeEnabled();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-		await expect(hostPage.getByRole('button', { name: 'Pause party', exact: true })).toBeVisible();
-
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await expect(memberPage.getByRole('button', { name: 'Join this party', exact: true })).toBeVisible();
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(memberPage.locator('.connection')).toContainText('listening');
-		const memberStatus = memberPage.locator('.listen [role="status"]');
-
-		// Joining late does not start audio without an explicit gesture.
-		await memberPage.waitForTimeout(1800);
-		expect((await audioState(memberPage)).src).toBeNull();
-		expect((await audioState(memberPage)).paused).toBe(true);
-		await expect(memberStatus).toHaveText('Not listening');
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		expect(await memberPage.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-
-		// Keyboard activation from a 320px viewport; nothing focuses the control.
-		const listenButton = memberPage.getByRole('button', { name: 'Listen on this device', exact: true });
-		await expect(listenButton).not.toBeFocused();
-		await listenButton.focus();
-		await memberPage.keyboard.press('Enter');
-		await expect(memberStatus).toHaveText('Listening');
 		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(false);
-		await expect.poll(async () => (await audioState(memberPage)).currentTime).toBeGreaterThan(2);
+		await expect.poll(async () => (await audioState(memberPage)).currentTime).toBeGreaterThan(0);
 		const partySource = (await audioState(memberPage)).src;
 		expect(partySource).toContain(`/api/v1/party/rooms/${seed.room.id}/entries/`);
-
-		await hostPage.getByRole('button', { name: 'Pause party', exact: true }).click();
-		await expect(memberStatus).toHaveText('Paused.');
+		// Host pauses and resumes the shared room from the real player bar.
+		await hostPage.locator('.player .play').click();
 		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(true);
-
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await expect(memberStatus).toHaveText('Listening');
+		await expect.poll(async () => (await getRoom(host.request, seed.room.id)).playback.playing).toBe(false);
+		await hostPage.locator('.player .play').click();
 		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(false);
-
-		await hostPage.getByRole('button', { name: 'Show seek' }).click();
-		const seek = hostPage.getByLabel('Seek position');
+		// Host seeks from the real seek slider.
+		const seek = hostPage.locator('.player input[aria-label="Seek"]');
 		await seek.evaluate((element) => {
 			const input = element as HTMLInputElement;
 			input.value = '30000';
 			input.dispatchEvent(new Event('input', { bubbles: true }));
 		});
-		await hostPage.getByRole('button', { name: 'Seek', exact: true }).click();
 		await expect.poll(async () => (await audioState(memberPage)).currentTime).toBeGreaterThan(28);
-
-		await hostPage.getByRole('button', { name: 'Next track', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		// Next and previous travel through the shared anchor.
+		const playerBar = hostPage.getByRole('region', { name: 'Player', exact: true });
+		await playerBar.getByRole('button', { name: 'Next', exact: true }).click();
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Paper Orbit');
 		await expect.poll(async () => (await audioState(memberPage)).src).not.toBe(partySource);
 		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(false);
-
-		await hostPage.getByRole('button', { name: 'Previous track', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
+		await playerBar.getByRole('button', { name: 'Previous', exact: true }).click();
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(false);
 		await expect.poll(async () => (await audioState(memberPage)).currentTime).toBeLessThan(10);
-
-		await memberPage.getByRole('button', { name: 'Stop listening', exact: true }).click();
-		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(true);
-		expect((await audioState(memberPage)).src).toBeNull();
-		await expect(memberPage.getByRole('button', { name: 'Listen on this device', exact: true })).toBeVisible();
-
 		// Room playback never creates personal reports, stops, or history.
 		expect(personalRequests).toEqual([]);
 	} finally {
@@ -350,7 +310,6 @@ test('room audio needs a Listen gesture and follows host pause, seek, next, and 
 		await member.close();
 	}
 });
-
 test('the host’s ending song advances the shared anchor once', async ({ browser, baseURL }) => {
 	const origin = new URL(baseURL!).origin;
 	const host = await browser.newContext({ baseURL });
@@ -363,33 +322,23 @@ test('the host’s ending song advances the shared anchor once', async ({ browse
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await expect.poll(async () => (await audioState(hostPage)).currentTime).toBeGreaterThan(0);
-
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		await runPartyTrackToEnd(hostPage);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit');
 	} finally {
 		await host.close();
 		await member.close();
 	}
 });
-
 test('the host’s end report survives a transient failure and advances once', async ({
 	browser,
 	baseURL
@@ -406,21 +355,14 @@ test('the host’s end report survives a transient failure and advances once', a
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		let failNext = true;
 		await hostPage.route('**/api/v1/party/rooms/*/playback', async (route) => {
 			if (route.request().method() !== 'PUT') {
@@ -439,21 +381,17 @@ test('the host’s end report survives a transient failure and advances once', a
 			}
 			await route.continue();
 		});
-
 		await runPartyTrackToEnd(hostPage);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit');
 		await hostPage.waitForTimeout(1_500);
 		expect(writes).toBe(2);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit');
 	} finally {
 		await host.close();
 		await member.close();
 	}
 });
-
 test('the host’s end report refreshes after a conflict and never advances twice', async ({
 	browser,
 	baseURL
@@ -470,21 +408,14 @@ test('the host’s end report refreshes after a conflict and never advances twic
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		let failNext = true;
 		await hostPage.route('**/api/v1/party/rooms/*/playback', async (route) => {
 			if (route.request().method() !== 'PUT') {
@@ -503,12 +434,9 @@ test('the host’s end report refreshes after a conflict and never advances twic
 			}
 			await route.continue();
 		});
-
 		await runPartyTrackToEnd(hostPage);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit');
 		await hostPage.waitForTimeout(1_500);
 		expect(writes).toBe(2);
 	} finally {
@@ -516,7 +444,6 @@ test('the host’s end report refreshes after a conflict and never advances twic
 		await member.close();
 	}
 });
-
 test('a busy host still advances when the write finishes, not while it is held', async ({
 	browser,
 	baseURL
@@ -534,21 +461,14 @@ test('a busy host still advances when the write finishes, not while it is held',
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		await hostPage.route('**/api/v1/party/rooms/*/settings', async (route) => {
 			if (!holdRename || route.request().method() !== 'PUT') {
 				await route.continue();
@@ -560,30 +480,23 @@ test('a busy host still advances when the write finishes, not while it is held',
 			});
 			await route.continue();
 		});
-
-		await hostPage.getByText('Party settings', { exact: true }).click();
 		await hostPage.getByRole('button', { name: 'Rename', exact: true }).click();
 		await expect(hostPage.getByLabel('Party name')).toBeFocused();
 		await hostPage.getByLabel('Party name').fill('Sunday session');
-		await hostPage.getByRole('button', { name: 'Save', exact: true }).click();
+		await hostPage.getByRole('button', { name: 'Save name', exact: true }).click();
 		await expect.poll(() => releaseRename !== null).toBe(true);
-
 		await runPartyTrackToEnd(hostPage);
 		await hostPage.waitForTimeout(1_200);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
+		await expect(partyTitle(hostPage)).toHaveText('Glass Meridian');
 		releaseRename!();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit');
 	} finally {
 		await host.close();
 		await member.close();
 	}
 });
-
 test('a pending end survives offline and online before it advances once', async ({
 	browser,
 	baseURL
@@ -599,21 +512,14 @@ test('a pending end survives offline and online before it advances once', async 
 		const token = await csrfToken(host.request);
 		let snapshot = await addTrack(host.request, origin, token, seed.room.id, seed.room.revision, 'trk-101');
 		snapshot = await addTrack(host.request, origin, token, seed.room.id, snapshot.revision, 'trk-102');
-
+		await writePlayback(host.request, origin, token, seed.room.id, snapshot.revision, snapshot.entries[0].id, true);
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.locator('.connection')).toContainText('listening');
-		await hostPage.getByRole('button', { name: 'Select Glass Meridian', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Play party', exact: true }).click();
-		await hostPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Listening');
-
+		await openHub(hostPage, seed.room.id);
+		await listenFromBar(hostPage, seed.room.id);
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Glass Meridian');
 		let failNext = true;
 		let attempts = 0;
 		await hostPage.route('**/api/v1/party/rooms/*/playback', async (route) => {
@@ -629,25 +535,20 @@ test('a pending end survives offline and online before it advances once', async 
 			}
 			await route.continue();
 		});
-
 		await runPartyTrackToEnd(hostPage);
 		await expect.poll(() => attempts).toBe(1);
 		await host.setOffline(true);
-		await expect(hostPage.locator('.connection')).toContainText('Offline');
+		await expect(hostPage.locator('.hub-head .page-header__meta')).toContainText('Offline');
 		await hostPage.waitForTimeout(1_200);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-
+		await expect(partyTitle(memberPage)).toHaveText('Glass Meridian');
 		await host.setOffline(false);
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit');
+		await expect(partyTitle(memberPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit');
 	} finally {
 		await host.close();
 		await member.close();
 	}
 });
-
 test('the room advances on the server even when nobody is listening', async ({
 	browser,
 	baseURL
@@ -666,40 +567,33 @@ test('the room advances on the server even when nobody is listening', async ({
 		const entry = room.entries[0];
 		const nextEntry = room.entries[1];
 		// Ten seconds from the end of the first song: enough to open the
-		// room and see it still on Glass Meridian, then watch it move on.
+		// hub and see it still on Glass Meridian, then watch it move on.
 		await writePlayback(host.request, origin, token, seed.room.id, room.revision, entry.id, true, 204_000);
-
 		await signIn(member.request, origin, 'demo-b');
 		await waitForHome(hostPage);
-		await hostPage.goto(`/party?room=${seed.room.id}`);
-		await expect(hostPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Glass Meridian');
-		// The host is not listening on this device, and is told nothing about
-		// advancing: the server moves the room on by itself.
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Not listening');
-		await expect(hostPage.getByText('Songs advance while you listen on this device.')).toHaveCount(0);
-		await expect(hostPage.locator('.current .track-title')).toHaveText('Paper Orbit', {
-			timeout: 20_000
-		});
-		await expect(hostPage.locator('.listen [role="status"]')).toHaveText('Not listening');
-
+		await openHub(hostPage, seed.room.id);
+		await expect(partyTitle(hostPage)).toHaveText('Glass Meridian');
+		// The host is not listening on this device: the server moves the
+		// room on by itself.
+		expect((await audioState(hostPage)).src).toBeNull();
+		await expect(partyTitle(hostPage)).toHaveText('Paper Orbit', { timeout: 20_000 });
+		expect((await audioState(hostPage)).src).toBeNull();
 		await waitForHome(memberPage);
-		await memberPage.goto(`/party?room=${seed.room.id}#${seed.invite}`);
-		await memberPage.getByRole('button', { name: 'Join this party', exact: true }).click();
-		await expect(memberPage.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(memberPage.locator('.current .track-title')).toHaveText('Paper Orbit');
-		await memberPage.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-		await expect.poll(async () => (await audioState(memberPage))?.src ?? '').toContain(
+		await joinInvite(memberPage, seed.room.id, seed.invite);
+		await expect(memberPage.locator('.title-frame h2')).toHaveText('Paper Orbit');
+		await expect.poll(async () => (await audioState(memberPage)).src ?? '').toContain(
 			`/entries/${nextEntry.id}/stream`
 		);
-		await expect.poll(async () => (await audioState(memberPage))?.paused).toBe(false);
+		await expect.poll(async () => (await audioState(memberPage)).paused).toBe(false);
 	} finally {
 		await host.close();
 		await member.close();
 	}
 });
-
-test('personal playback stays suspended until the room lease ends', async ({ page, baseURL }) => {
+test('personal playback stops when entering a party and resumes its own queue after leaving', async ({
+	page,
+	baseURL
+}) => {
 	const origin = new URL(baseURL!).origin;
 	await signIn(page.request, origin, 'demo-a');
 	const seed = await createRoom(page.request, origin);
@@ -721,24 +615,17 @@ test('personal playback stays suspended until the room lease ends', async ({ pag
 		queued.entries[0].id,
 		true
 	);
-
 	await waitForHome(page);
 	await page.goto('/album/alb-3');
 	await page.locator('.album-hero .button--primary', { hasText: 'Play' }).click();
 	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
-	await page.locator('audio').evaluate((element) => {
-		const audio = element as HTMLAudioElement;
-		audio.currentTime = 20;
-		audio.dispatchEvent(new Event('timeupdate'));
-	});
 	await expect(page.locator('.player .title')).toHaveText('Lantern Hours');
-	const personalTime = (await audioState(page)).currentTime;
-
+	// Enter the party without a reload: public player surfaces the room and
+	// the hidden personal stream stops.
 	await page.evaluate((href) => {
 		const link = document.createElement('a');
 		link.id = 'party-test-link';
 		link.href = href;
-		link.textContent = 'Party';
 		document.body.append(link);
 	}, `/party?room=${seed.room.id}`);
 	await page.evaluate(() => {
@@ -746,50 +633,33 @@ test('personal playback stays suspended until the room lease ends', async ({ pag
 		if (!(link instanceof HTMLAnchorElement)) throw new Error('party link missing');
 		link.click();
 	});
-	await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-	await expect(page.locator('.current .track-title')).toHaveText('Glass Meridian');
-
-	await page.getByRole('button', { name: 'Listen on this device', exact: true }).click();
-	await expect(page.locator('.listen [role="status"]')).toHaveText('Listening');
-	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
+	await expect(page.locator('.party-hub')).toBeVisible();
+	await expect(page.locator('.player .title')).toHaveText('Glass Meridian');
+	await expect.poll(async () => (await audioState(page)).paused).toBe(true);
+	expect((await audioState(page)).src ?? '').not.toContain('/api/v1/party/');
+	await listenFromBar(page, seed.room.id);
 	expect((await audioState(page)).src).toContain('/api/v1/party/rooms/');
-
-	// Personal play is disabled during the lease; the room stream keeps playing.
 	const leasedSource = (await audioState(page)).src;
-	await expect(page.locator('.player .play')).toHaveAttribute('aria-label', 'Play');
-	await expect(page.locator('.player .play')).toBeDisabled();
-	await page.waitForTimeout(300);
-	expect((await audioState(page)).src).toBe(leasedSource);
-	expect((await audioState(page)).paused).toBe(false);
-
 	// The room session outlives the route: audio and the shell chip follow the
-	// listener home, and the personal player stays suspended.
+	// listener home.
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
-	await expect(page.locator('.player .title')).toHaveText('Lantern Hours');
-	await expect(page.locator('.player .play')).toHaveAttribute('aria-label', 'Play');
+	await expect(page.locator('.player .title')).toHaveText('Glass Meridian');
 	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
 	expect((await audioState(page)).src).toBe(leasedSource);
 	const chip = page.getByRole('link', { name: /^In a party/ });
 	await expect(chip).toBeVisible();
 	await expect(chip).toContainText(seed.room.name);
-
 	await chip.click();
-	await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+	await expect(page.locator('.party-hub')).toBeVisible();
 	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
-
-	// Ending the room releases the lease; personal playback is available again.
-	await page.getByText('Party settings', { exact: true }).click();
+	// Ending the room releases the party lease and adopts the shared queue
+	// into the host's own player, still playing where the party was.
 	await page.getByRole('button', { name: 'End party', exact: true }).click();
-	await page.getByRole('button', { name: 'End party', exact: true }).click();
-	await expect(page.getByRole('heading', { level: 1, name: 'Party' })).toBeVisible();
-	await expect.poll(async () => (await audioState(page)).paused).toBe(true);
-	expect((await audioState(page)).src).toBeNull();
+	await page.getByRole('button', { name: 'End party for everyone', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 	await expect(chip).toHaveCount(0);
-
-	await page.locator('.player .play').click();
+	await expect.poll(async () => (await audioState(page)).src ?? '').not.toContain('/api/v1/party/');
 	await expect.poll(async () => (await audioState(page)).paused).toBe(false);
-	await expect
-		.poll(async () => (await audioState(page)).currentTime)
-		.toBeGreaterThan(personalTime - 3);
+	await expect(page.locator('.player .title')).toHaveText('Glass Meridian');
 });

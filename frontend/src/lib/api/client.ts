@@ -36,6 +36,8 @@ export class ApiError extends Error {
 
 const MAX_RETRY_AFTER_MS = 30_000;
 const MAX_FULL_RETRY_AFTER_MS = 10 * 60_000;
+/** Every JSON request has a deadline so weak networks cannot freeze the UI. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
 function retryAfterFrom(response: Response, cap = MAX_RETRY_AFTER_MS): number | null {
 	const value = response.headers.get('Retry-After')?.trim();
@@ -59,6 +61,8 @@ export interface RequestOptions {
 	fetcher?: typeof fetch;
 	/** Keep the request alive across page unload (pagehide flushes). */
 	keepalive?: boolean;
+	/** Per-request deadline in ms. Use null to disable for a background request. */
+	timeoutMs?: number | null;
 }
 
 interface ErrorEnvelope {
@@ -97,46 +101,81 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 		if (tab) headers.set('X-Music-Client', tab);
 	}
 
-	let response: Response;
-	try {
-		response = await fetcher(`${BASE}${path}`, {
-			method,
-			headers,
-			credentials: 'same-origin',
-			body: options.body === undefined ? undefined : JSON.stringify(options.body),
-			signal: options.signal,
-			keepalive: options.keepalive ?? false
-		});
-	} catch (error) {
-		if (error instanceof DOMException && error.name === 'AbortError') throw error;
-		throw new ApiError(0, 'network', "Can't reach your server.", true);
+	const timeoutMs =
+		options.timeoutMs === undefined ? DEFAULT_REQUEST_TIMEOUT_MS : options.timeoutMs;
+	const controller = new AbortController();
+	let timedOut = false;
+	const abortFromCaller = () => controller.abort(options.signal?.reason);
+	if (options.signal) {
+		if (options.signal.aborted) abortFromCaller();
+		else options.signal.addEventListener('abort', abortFromCaller, { once: true });
 	}
+	const timer =
+		timeoutMs !== null && timeoutMs > 0
+			? setTimeout(() => {
+					timedOut = true;
+					controller.abort();
+				}, timeoutMs)
+			: null;
 
-	if (!response.ok) {
-		let envelope: ErrorEnvelope = {};
+	try {
+		let response: Response;
 		try {
-			envelope = (await response.json()) as ErrorEnvelope;
-		} catch {
-			// A binary error or an empty body still needs a safe client message.
+			response = await fetcher(`${BASE}${path}`, {
+				method,
+				headers,
+				credentials: 'same-origin',
+				body: options.body === undefined ? undefined : JSON.stringify(options.body),
+				signal: controller.signal,
+				keepalive: options.keepalive ?? false
+			});
+		} catch (error) {
+			if (timedOut) {
+				throw new ApiError(0, 'timeout', 'The server took too long to respond.', true);
+			}
+			if (options.signal?.aborted) {
+				if (error instanceof DOMException && error.name === 'AbortError') throw error;
+				throw new DOMException('The operation was aborted.', 'AbortError');
+			}
+			if (error instanceof DOMException && error.name === 'AbortError') throw error;
+			throw new ApiError(0, 'network', "Can't reach your server.", true);
 		}
-		throw new ApiError(
-			response.status,
-			envelope.error?.code ?? 'internal',
-			envelope.error?.message ?? 'Something went wrong.',
-			envelope.error?.retryable ?? response.status >= 500,
-			envelope.error?.field,
-			retryAfterFrom(response),
-			retryAfterFrom(response, MAX_FULL_RETRY_AFTER_MS),
-			envelope.error?.reason
-		);
-	}
 
-	if (response.status === 204) return undefined as T;
+		if (!response.ok) {
+			let envelope: ErrorEnvelope = {};
+			try {
+				envelope = (await response.json()) as ErrorEnvelope;
+			} catch {
+				if (timedOut) {
+					throw new ApiError(0, 'timeout', 'The server took too long to respond.', true);
+				}
+				// A binary error or an empty body still needs a safe client message.
+			}
+			throw new ApiError(
+				response.status,
+				envelope.error?.code ?? 'internal',
+				envelope.error?.message ?? 'Something went wrong.',
+				envelope.error?.retryable ?? response.status >= 500,
+				envelope.error?.field,
+				retryAfterFrom(response),
+				retryAfterFrom(response, MAX_FULL_RETRY_AFTER_MS),
+				envelope.error?.reason
+			);
+		}
 
-	try {
-		return (await response.json()) as T;
-	} catch {
-		throw new ApiError(response.status, 'server_bad_response', 'The server sent an unreadable reply.', true);
+		if (response.status === 204) return undefined as T;
+
+		try {
+			return (await response.json()) as T;
+		} catch {
+			if (timedOut) {
+				throw new ApiError(0, 'timeout', 'The server took too long to respond.', true);
+			}
+			throw new ApiError(response.status, 'server_bad_response', 'The server sent an unreadable reply.', true);
+		}
+	} finally {
+		if (timer !== null) clearTimeout(timer);
+		options.signal?.removeEventListener('abort', abortFromCaller);
 	}
 }
 

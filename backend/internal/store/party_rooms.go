@@ -30,14 +30,17 @@ type PartyRoomRecord struct {
 	CreatedAt time.Time
 	ExpiresAt time.Time
 
-	MembersCanAdd bool
-	GuestAudio    bool
-	RadioSource   bool
+	MembersCanAdd     bool
+	MembersCanControl bool
+	GuestAudio        bool
+	RadioSource       bool
 
 	PlaybackEntryID    string // "" means no current entry
 	PlaybackPlaying    bool
 	PlaybackPositionMs int64
 	PlaybackAnchoredAt time.Time
+
+	ContextJSON string
 
 	InviteHash string
 
@@ -117,20 +120,21 @@ func timeOrZero(ms int64) time.Time {
 }
 
 const partyRoomColumns = `id, name, host_member_id, revision, presence, created_at, expires_at,
-	members_can_add, guest_audio, playback_entry_id, playback_playing, playback_position_ms,
-	playback_anchored_at, invite_hash, public, auto_name, host_label, guest_hash,
-	guest_expires_at, guest_minted_at, guest_max, saved_at, down_at, radio_source`
+	members_can_add, members_can_control, guest_audio, playback_entry_id, playback_playing,
+	playback_position_ms, playback_anchored_at, invite_hash, public, auto_name, host_label,
+	guest_hash, guest_expires_at, guest_minted_at, guest_max, saved_at, down_at, radio_source,
+	context_json`
 
 func scanPartyRoomRow(scan func(...any) error) (*PartyRoomRecord, error) {
 	var r PartyRoomRecord
 	var revision, presence int64
 	var created, expires, anchored, guestExp, guestMinted, saved, down int64
-	var canAdd, guestAudio, pub, autoName, playing, radioSource int
+	var canAdd, canControl, guestAudio, pub, autoName, playing, radioSource int
 	var guestMax int64
 	err := scan(&r.ID, &r.Name, &r.HostID, &revision, &presence, &created, &expires,
-		&canAdd, &guestAudio, &r.PlaybackEntryID, &playing, &r.PlaybackPositionMs,
+		&canAdd, &canControl, &guestAudio, &r.PlaybackEntryID, &playing, &r.PlaybackPositionMs,
 		&anchored, &r.InviteHash, &pub, &autoName, &r.HostLabel, &r.GuestHash,
-		&guestExp, &guestMinted, &guestMax, &saved, &down, &radioSource)
+		&guestExp, &guestMinted, &guestMax, &saved, &down, &radioSource, &r.ContextJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -142,6 +146,7 @@ func scanPartyRoomRow(scan func(...any) error) (*PartyRoomRecord, error) {
 	r.CreatedAt = timeOrZero(created)
 	r.ExpiresAt = fromMillis(expires)
 	r.MembersCanAdd = canAdd != 0
+	r.MembersCanControl = canControl != 0
 	r.GuestAudio = guestAudio != 0
 	r.RadioSource = radioSource != 0
 	r.PlaybackPlaying = playing != 0
@@ -164,23 +169,25 @@ func (s *Store) SavePartyRoom(ctx context.Context, r PartyRoomRecord) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO party_rooms (`+partyRoomColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, host_member_id = excluded.host_member_id,
 		revision = excluded.revision, presence = excluded.presence, created_at = excluded.created_at,
 		expires_at = excluded.expires_at, members_can_add = excluded.members_can_add,
+		members_can_control = excluded.members_can_control,
 		guest_audio = excluded.guest_audio, playback_entry_id = excluded.playback_entry_id,
 		playback_playing = excluded.playback_playing, playback_position_ms = excluded.playback_position_ms,
 		playback_anchored_at = excluded.playback_anchored_at, invite_hash = excluded.invite_hash,
 		public = excluded.public, auto_name = excluded.auto_name, host_label = excluded.host_label,
 		guest_hash = excluded.guest_hash, guest_expires_at = excluded.guest_expires_at,
 		guest_minted_at = excluded.guest_minted_at, guest_max = excluded.guest_max,
-		saved_at = excluded.saved_at, down_at = excluded.down_at, radio_source = excluded.radio_source`,
+		saved_at = excluded.saved_at, down_at = excluded.down_at, radio_source = excluded.radio_source,
+		context_json = excluded.context_json`,
 		r.ID, r.Name, r.HostID, int64(r.Revision), int64(r.Presence), millisOrZero(r.CreatedAt),
-		nowMillis(r.ExpiresAt), boolInt(r.MembersCanAdd), boolInt(r.GuestAudio),
+		nowMillis(r.ExpiresAt), boolInt(r.MembersCanAdd), boolInt(r.MembersCanControl), boolInt(r.GuestAudio),
 		r.PlaybackEntryID, boolInt(r.PlaybackPlaying), r.PlaybackPositionMs, millisOrZero(r.PlaybackAnchoredAt),
 		r.InviteHash, boolInt(r.Public), boolInt(r.AutoName), r.HostLabel, r.GuestHash,
 		millisOrZero(r.GuestExpiresAt), millisOrZero(r.GuestMintedAt), int64(r.GuestMax),
-		millisOrZero(r.SavedAt), millisOrZero(r.DownAt), boolInt(r.RadioSource)); err != nil {
+		millisOrZero(r.SavedAt), millisOrZero(r.DownAt), boolInt(r.RadioSource), r.ContextJSON); err != nil {
 		return err
 	}
 	for _, table := range []string{
@@ -236,16 +243,34 @@ func (s *Store) SavePartyRoom(ctx context.Context, r PartyRoomRecord) error {
 
 // Existing rooms keep queue mode. Older binaries ignore the additive column.
 func (s *Store) addPartyRadioSourceColumn(ctx context.Context) error {
+	return s.addPartyColumn(ctx, "radio_source",
+		`ALTER TABLE party_rooms ADD COLUMN radio_source INTEGER NOT NULL DEFAULT 0 CHECK (radio_source IN (0, 1))`)
+}
+
+// Members keep playback control by default: an older database gets true for
+// existing rooms, matching the in-memory default.
+func (s *Store) addPartyMembersCanControlColumn(ctx context.Context) error {
+	return s.addPartyColumn(ctx, "members_can_control",
+		`ALTER TABLE party_rooms ADD COLUMN members_can_control INTEGER NOT NULL DEFAULT 1`)
+}
+
+// Context is a sanitized JSON object, empty when the room has none.
+func (s *Store) addPartyContextColumn(ctx context.Context) error {
+	return s.addPartyColumn(ctx, "context_json",
+		`ALTER TABLE party_rooms ADD COLUMN context_json TEXT NOT NULL DEFAULT ''`)
+}
+
+func (s *Store) addPartyColumn(ctx context.Context, name, alter string) error {
 	var present bool
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM pragma_table_info('party_rooms') WHERE name = 'radio_source')`,
+		`SELECT EXISTS(SELECT 1 FROM pragma_table_info('party_rooms') WHERE name = ?)`, name,
 	).Scan(&present); err != nil {
 		return err
 	}
 	if present {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `ALTER TABLE party_rooms ADD COLUMN radio_source INTEGER NOT NULL DEFAULT 0 CHECK (radio_source IN (0, 1))`)
+	_, err := s.db.ExecContext(ctx, alter)
 	return err
 }
 

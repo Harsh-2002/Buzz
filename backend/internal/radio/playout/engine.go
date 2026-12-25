@@ -551,11 +551,14 @@ func (e *Engine) nextInput(ctx context.Context, current *program) (programInput,
 func (e *Engine) transition(ctx context.Context, current, next *program, mix *crossfadeResult) error {
 	nowMS := e.now().UTC().UnixMilli()
 	live := e.LiveSample()
-	if live-next.StartSample > e.delay.Milliseconds()*audio.StationSampleRate/1000 {
-		// The old public buffer has drained. Start the recovered track from
-		// its beginning rather than publishing its intro into the past.
+	audibleDelay := e.audibleDelaySamples()
+	if live-next.StartSample > audibleDelay {
+		// The old public buffer has drained at the audible listener playhead
+		// (not merely at the producer delay). Start the recovered track from
+		// its beginning at the audible target instead of pushing its intro
+		// into the future by another listener buffer.
 		shifted := *next
-		delta := live - next.StartSample
+		delta := (live - audibleDelay) - next.StartSample
 		shifted.StartSample += delta
 		shifted.EndSample += delta
 		shifted.Segments = make([]audio.Segment, 0, len(next.Segments))
@@ -710,12 +713,18 @@ func (e *Engine) Listeners() int {
 	return len(sessions)
 }
 
+func (e *Engine) audibleDelaySamples() int64 {
+	return int64(e.TargetDelayMS()) * audio.StationSampleRate / 1000
+}
+
 // PlaybackInfo returns the join anchor and delayed window.
 func (e *Engine) PlaybackInfo() PlaybackInfo {
 	live := e.LiveSample()
-	delaySamples := e.delay.Milliseconds() * audio.StationSampleRate / 1000
-	segments := e.ring.Delayed(live, delaySamples, 12)
-	info := PlaybackInfo{LiveSample: live, TargetDelay: e.delay}
+	segments := e.DelayedSegments(12)
+	info := PlaybackInfo{
+		LiveSample:  live,
+		TargetDelay: time.Duration(e.TargetDelayMS()) * time.Millisecond,
+	}
 	if len(segments) > 0 {
 		info.StartSample = segments[len(segments)-1].StartSample
 		info.Ready = true
@@ -723,11 +732,23 @@ func (e *Engine) PlaybackInfo() PlaybackInfo {
 	return info
 }
 
-// DelayedSegments returns the current advertised AAC window.
+// DelayedSegments returns the current advertised AAC window. A window whose
+// newest segment ends at or before the audible listener playhead is stale
+// (the station has a preparation gap): return nothing so players treat it as
+// warming instead of replaying a frozen tail.
 func (e *Engine) DelayedSegments(max int) []audio.Segment {
 	live := e.LiveSample()
 	delaySamples := e.delay.Milliseconds() * audio.StationSampleRate / 1000
-	return e.ring.Delayed(live, delaySamples, max)
+	segments := e.ring.Delayed(live, delaySamples, max)
+	if len(segments) == 0 {
+		return nil
+	}
+	audible := live - e.audibleDelaySamples()
+	newest := segments[len(segments)-1]
+	if int64(newest.StartSample)+int64(newest.SampleCount) <= audible {
+		return nil
+	}
+	return segments
 }
 
 // Segment returns a retained segment by sequence.

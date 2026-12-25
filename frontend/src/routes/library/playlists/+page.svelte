@@ -56,7 +56,7 @@
 
 	/** Play Liked Songs from this card without opening the page. */
 	async function playLikedSongs(): Promise<void> {
-		if (likedBusy || player.leased) return;
+		if (likedBusy || player.lockedByParty) return;
 		likedBusy = true;
 		try {
 			await playLiked();
@@ -145,7 +145,7 @@
 				type="button"
 				aria-label="Play Liked Songs"
 				aria-busy={likedBusy}
-				disabled={player.leased}
+				disabled={player.lockedByParty}
 				onclick={() => void playLikedSongs()}
 			>
 				<Icon name="play" size={18} />

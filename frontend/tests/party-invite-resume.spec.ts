@@ -61,7 +61,9 @@ for (const method of ['password', 'Quick Connect']) {
 
 		await expect(page.getByText('Join this party as Demo A.')).toBeVisible();
 		await page.getByRole('button', { name: 'Join this party' }).click();
-		await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+		// An empty party lands on its hub, where the invite and people live.
+		await expect(page.locator('.party-hub')).toBeVisible();
+		await expect(page.getByRole('heading', { level: 2, name: 'Invite' })).toBeVisible();
 		await expect(page).toHaveURL(`${baseURL}${roomPath}`);
 		expect(leakedOutsideJoin).toBe(false);
 	});

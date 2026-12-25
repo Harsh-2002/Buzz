@@ -102,10 +102,9 @@ elaborates this plan; `docs/ARCHITECTURE.md` and `docs/API.md` win on conflict.
 - HLS, local encoding, and whole-track playback preparation.
 - Mature offline deduplication, multi-account storage isolation, quota recovery.
 - Physical-device certification of background audio.
-- Public social features (profiles, chat, voting; guest links only as the
-  opt-in, default-off, listen-only Party mode in `docs/API.md`), administration,
-  or a second catalog. Invite-only Party Rooms with Jellyfin sign-in are a
-  Phase 1.5+ surface, and playlists are Phase 1.5, not Phase 1.
+- Public social features (profiles, chat, voting), administration, or a second
+  catalog. Party Rooms with private/public links and playlists are Phase 1.5+
+  surfaces; see `docs/API.md`.
 
 **Exit criteria**
 
@@ -487,47 +486,72 @@ candidates. Verify wake and lock-screen behavior on physical devices.
 
 ## Party Mode
 
-Shipped as an invite-only listening room that requires a
-Jellyfin-backed Music session. [Spotify Jam](https://support.spotify.com/us/article/jam)
-validated the useful pattern: join a room and contribute to a shared queue
-while the host keeps playback controls. Music implements that pattern without
-public profiles, chat, voting, or guest links.
+Shipped as shared listening rooms for Jellyfin-backed Music sessions, with
+private rooms and public rooms that also admit guests without a Jellyfin
+account. The current wire contract is `docs/API.md` and the identity/security
+model is `docs/ARCHITECTURE.md`; this section tracks the shipped shape and
+known non-goals.
 
-- One authoritative room timeline: revision, current entry, play/pause
-  position at server time, and ordered entries. Clients receive an initial
-  snapshot plus SSE revision changes and re-fetch after reconnect.
-- Host controls play, pause, seek, skip, entry order, room settings, invite
-  rotation, member removal, and host transfer. Members can search the catalog
-  they already see and add tracks when `membersCanAdd` is true.
+- One authoritative room timeline: revision, current entry, play/pause anchor
+  at server time, ordered entries (up to 500, duplicates preserved as separate
+  entries), and an optional sanitized member-only play `context`. Clients get a
+  snapshot plus SSE revision events and re-fetch after reconnect. Rooms survive
+  a graceful or hard restart through SQLite persistence (hashes only for
+  secrets; bounded outage catch-up).
+- The member UI is one shared player, not a second Party screen: `/party` is a
+  normal-shell hub (Invite, permissions/source, People, settings); the normal
+  PlayerBar, Now Playing, Queue and library actions are routed to the room
+  through `party-session` and `party-bridge`. Starting a party from the lobby,
+  Play on sheet or player menu promotes the current queue or Radio stream and
+  keeps playing; joining is the listener gesture and lands in shared Now
+  Playing; ending returns the queue to the host's personal player. Shuffle and
+  repeat are inert in a room, queue order and duplicate entries up to 500 are
+  preserved, and permissions apply live. Anonymous guests keep the separate
+  reduced shell. Radio↔personal switching preempts cleanly, shuffle survives
+  Radio, and the PWA fails open/responsive on hanging or weak networks (request
+  deadlines, cached fallback, single-flight background work, cached shell on
+  navigation timeout).
+- A room can be created empty or atomically seeded with a queue and playback
+  anchor (`POST /party/rooms` with optional `source` and `queue`). Members edit
+  through `POST …/queue/batch` (`replace`, `append`, `next`) under one room
+  lock and revision bump; the single `POST …/queue` and guest
+  `POST …/guest/queue` routes keep the one-click duplicate refusal. Host-only
+  moderation/settings cover invite rotation, member removal and bans, host
+  transfer, reordering and ending the room.
+- Every member can add when `membersCanAdd` is true and write playback when
+  `membersCanControl` is true (both default true; the host is always allowed).
+  `membersCanControl:false` returns `403 forbidden` before entry, visibility or
+  audio checks for non-host playback writes, including `ended`. Guests receive
+  `permissions: {add, controlPlayback}` and never the member `context`.
 - Each listener streams the current entry through their own authorized Music
   session: the original when their device supports it, otherwise a
   Jellyfin-converted progressive MP3 from the projected offset. A member who
   can play neither gets `415` on that request without affecting the room.
   Room audio never creates a personal playback session or report and never
   shares the host's token, catalog, favorites, history, recommendations, or
-  downloads.
-- Shipped caps: 16 live rooms total and 2 per host, 8 members and 50 entries
-  per room, 64 event streams total / 4 per session, room audio of 16 direct
-  streams total / 2 per member and 8 progressive streams total / 1 per member,
-  and a 4-hour room TTL. State is in memory and does not survive a restart.
-- Invites are opaque, expire with the room, and travel only in JSON; a stale
-  write revision returns `409`, and an unknown room, non-member, or invalid
-  invite returns `404`. Rooms are not public and grant no extra permissions.
+  downloads. A per-room timer advances the queue server-side.
+- Shipped caps: 16 live rooms total and 2 per host, 8 members and 500 entries
+  per room, 6 guests per public room and 8 public rooms, 64 event streams total
+  / 4 per session, room audio of 16 direct streams total / 2 per member and 8
+  progressive streams total / 1 per member, guest audio 2 streams per guest /
+  12 per room / 32 process-wide, and a 4-hour room TTL. State persists in
+  SQLite (`party_rooms` and its child tables).
+- Public rooms are the per-room **public** setting (default private):
+  expiring, revocable links; guests get a remembered display name and no
+  Jellyfin session; signed-in users opening a public link join as members.
+  Guest search uses opaque room-scoped tokens; guest queue/playback writes are
+  bounded by Origin, CSRF, revision, bans, expiry and rate limits. Guest phone
+  listening (`guestAudio`, on from link creation) streams the current and next
+  entries through the host seat's upstream session, authorised only by the
+  guest room cookie, with immediate revocation. A Jellyfin service account is
+  not used. A separate public guest origin remains unimplemented and needs its
+  own disposable-Jellyfin, capacity, and abuse gates. Group recommendations are
+  also Phase 2.
 
-Public access is limited to the per-room **public** setting (default private):
-expiring, revocable links, listen-only guests with a remembered display name,
-no Jellyfin session; signed-in members use the same link as members. A host may
-opt a public room into guest phone listening (`guestAudio`, default off): the
-current and next entries then stream to a guest's own device through the host
-seat's upstream session, authorised only by the guest room cookie, under
-per-guest/per-room/global caps, with immediate revocation. A Jellyfin service
-account is not used. A separate public guest origin remains unimplemented and
-needs its own disposable-Jellyfin, capacity, and abuse gates. Group
-recommendations are also Phase 2.
-
-The committed specs include fixture Party rooms and a composed Go run against
-the fake Jellyfin. Physical iOS/Android handoff, real-library rooms, and
-background continuity remain open, as listed in the acceptance matrix.
+The committed specs include fixture Party rooms, the Node contract suite and a
+composed Go run against the fake Jellyfin. Physical iOS/Android handoff,
+real-library rooms, and background continuity remain open, as listed in the
+acceptance matrix.
 
 ## Acceptance matrix
 

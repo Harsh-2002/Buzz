@@ -46,13 +46,25 @@ func TestHLSLeaseLimitsAndIdleExpiry(t *testing.T) {
 	if first == second {
 		t.Error("lease IDs are not unique")
 	}
-	if _, err := engine.AcquireHLSLease("session"); err == nil {
-		t.Fatal("third lease was accepted")
-	} else {
-		var limit *LimitError
-		if !errors.As(err, &limit) || limit.RetryAfter <= 0 {
-			t.Errorf("third lease error = %v", err)
+	third, err := engine.AcquireHLSLease("session")
+	if err != nil {
+		t.Fatalf("third lease should reclaim the oldest lease for this session: %v", err)
+	}
+	if third == first || third == second {
+		t.Error("reclaimed lease id was not fresh")
+	}
+	if got := engine.HLSLeaseCount(); got != HLSMaxPerSession {
+		t.Errorf("leases after reclaim = %d, want %d", got, HLSMaxPerSession)
+	}
+	// One of the two older leases was reclaimed; the other and the new one work.
+	valid := 0
+	for _, lease := range []string{first, second, third} {
+		if err := engine.HLSRequest("session", lease, HLSPlaylist); err == nil {
+			valid++
 		}
+	}
+	if valid != HLSMaxPerSession {
+		t.Errorf("valid leases after reclaim = %d, want %d", valid, HLSMaxPerSession)
 	}
 	now = now.Add(HLSLeaseIdle + time.Second)
 	if _, err := engine.AcquireHLSLease("session"); err != nil {
@@ -153,9 +165,16 @@ func TestMP3HandleBudgetAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var limit *LimitError
-	if _, _, err := engine.NegotiateMP3("listener"); !errors.As(err, &limit) {
-		t.Fatalf("MP3 request past session limit: %v", err)
+	// A reconnect/fallback negotiation reclaims the oldest handle of the
+	// session instead of failing with a "limiting retries" error.
+	if _, _, err := engine.NegotiateMP3("listener"); err != nil {
+		t.Fatalf("MP3 reconnect should reclaim the oldest session handle: %v", err)
+	}
+	engine.mp3Mu.Lock()
+	handles := len(engine.mp3Handles)
+	engine.mp3Mu.Unlock()
+	if handles != HLSMaxPerSession {
+		t.Errorf("session handles after reclaim = %d, want %d", handles, HLSMaxPerSession)
 	}
 	now = now.Add(time.Minute + time.Second)
 	if _, _, err := engine.NegotiateMP3("listener"); err != nil {

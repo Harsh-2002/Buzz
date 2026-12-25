@@ -1,5 +1,11 @@
 import { idbDeletePrefix, idbGet, idbSet } from '#lib/cache/idb.ts';
 
+const ART_FETCH_TIMEOUT_MS = 6_000;
+
+function browserOnline(): boolean {
+	return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 const TTL = 30 * 24 * 60 * 60 * 1000;
 const objectUrls = new Map<string, string>();
 const pending = new Map<string, Promise<string | null>>();
@@ -42,13 +48,21 @@ export async function resolveArt(
 				return objectUrl;
 			}
 			// A busy moment (a device switch, a flaky connection) must not make this
-			// cover unavailable for every consumer until the song changes.
+			// cover unavailable for every consumer until the song changes. Skip
+			// retrying entirely while the browser knows it is offline.
 			let response: Response | null = null;
-			for (let attempt = 0; attempt < 3 && current(); attempt += 1) {
+			for (let attempt = 0; attempt < 3 && current() && browserOnline(); attempt += 1) {
+				const controller = new AbortController();
+				const timer = setTimeout(() => controller.abort(), ART_FETCH_TIMEOUT_MS);
 				try {
-					response = await fetch(url, { credentials: 'same-origin' });
+					response = await fetch(url, {
+						credentials: 'same-origin',
+						signal: controller.signal
+					});
 				} catch {
 					response = null;
+				} finally {
+					clearTimeout(timer);
 				}
 				if (response?.ok) break;
 				if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, [600, 1800][attempt]));

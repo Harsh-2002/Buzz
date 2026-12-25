@@ -6,6 +6,7 @@
 	import { devices } from '#lib/devices/store.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { partySession } from '#lib/state/party-session.svelte.ts';
+	import { startPartyFromCurrentPlayer } from '#lib/state/party-start.ts';
 	import { partyLink } from '#lib/state/party.ts';
 
 	/**
@@ -83,7 +84,7 @@
 
 	async function startParty(): Promise<void> {
 		devices.closePicker();
-		const created = await partySession.create({ name: '', visibility: 'private' });
+		const created = await startPartyFromCurrentPlayer();
 		if (created) {
 			await goto(partyLink(window.location.origin, created.id).href, { replace: true });
 		} else {

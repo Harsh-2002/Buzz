@@ -467,25 +467,24 @@ func TestPlaybackMP3HandleAndStream(t *testing.T) {
 	}
 }
 
-func TestPlaybackHLSLeaseLimitReturnsRetryAfter(t *testing.T) {
+func TestPlaybackHLSReconnectReclaimsSessionLease(t *testing.T) {
 	env := newTestEnv(t)
-	startPlayback(t, env)
+	engine, _ := startPlayback(t, env)
 	token, csrf, _ := env.login(t, "Lease Listener")
 	body := []byte(`{"transports":["aac-native"]}`)
-	for i := 0; i < 2; i++ {
+	for i := 0; i < playout.HLSMaxPerSession; i++ {
 		recorder := mutate(t, env, http.MethodPost, "/api/v1/radio/playback", token, csrf, body)
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("lease %d = %d %s", i+1, recorder.Code, recorder.Body.String())
 		}
 	}
+	// A tab reload, fallback or quick reconnect negotiates again before the
+	// old lease idles out; the oldest session lease is reclaimed, not a 429.
 	third := mutate(t, env, http.MethodPost, "/api/v1/radio/playback", token, csrf, body)
-	if third.Code != http.StatusTooManyRequests {
-		t.Fatalf("third lease = %d %s", third.Code, third.Body.String())
+	if third.Code != http.StatusOK {
+		t.Fatalf("reconnect lease = %d %s", third.Code, third.Body.String())
 	}
-	if third.Header().Get("Retry-After") == "" {
-		t.Error("429 response has no Retry-After")
-	}
-	if got := decodeError(t, third).Error.Code; got != "hls_lease_limit" {
-		t.Errorf("error = %q", got)
+	if got := engine.HLSLeaseCount(); got != playout.HLSMaxPerSession {
+		t.Errorf("HLS leases after reconnect = %d, want %d", got, playout.HLSMaxPerSession)
 	}
 }

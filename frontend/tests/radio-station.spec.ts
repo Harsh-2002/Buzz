@@ -252,7 +252,7 @@ test('a Music listener can return from private Radio using Continue listening', 
 	await expect.poll(isPaused).toBe(false);
 
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
-	const radioPlay = page.getByRole('button', { name: 'Play Radio' });
+	const radioPlay = page.getByRole('button', { name: 'Play Radio', exact: true });
 	await expect(radioPlay).toBeVisible();
 	await expect(radioPlay).toHaveText('');
 	await expect(page.locator('.station-status')).toHaveCount(0);
@@ -342,6 +342,71 @@ test('a Music listener can return from private Radio using Continue listening', 
 	await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe('Glass Meridian');
 });
 
+test('a playlist plays and shuffles directly over Radio without returning Home', async ({ page }) => {
+	const fixture = await wireStation(page);
+	await page.route(`${api}/availability`, (route) =>
+		route.fulfill({ json: { enabled: true, public: false } })
+	);
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await page.goto('/setup');
+	await page.getByLabel('Username').fill(e2eUsername);
+	await page.getByLabel('Password').fill(e2ePassword);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await page.waitForURL('/');
+	const name = `Radio Switch ${Date.now() % 100000}`;
+	const created = await page.evaluate(async (playlistName) => {
+		const state = await (await fetch('/api/v1/auth/state')).json();
+		const response = await fetch('/api/v1/playlists', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrfToken },
+			body: JSON.stringify({ name: playlistName, trackIds: ['trk-105', 'trk-106'], isPublic: false })
+		});
+		return response.status;
+	}, name);
+	expect(created).toBe(201);
+
+	await page.goto('/radio');
+	const radioPlay = page.getByRole('button', { name: 'Play Radio', exact: true });
+	await expect(radioPlay).toBeVisible();
+	await radioPlay.click();
+	const radioPlayer = page.getByRole('region', { name: 'Radio player' });
+	await expect(radioPlayer).toBeVisible();
+	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
+
+	// Play directly from a playlist card while Radio owns the station stream.
+	await page.goto('/library/playlists');
+	const play = page
+		.locator('#main-content .playlist-card-wrap', { hasText: name })
+		.getByRole('button', { name: `Play ${name}`, exact: true });
+	await expect(play).toBeEnabled();
+	await play.click();
+	const personal = page.getByRole('region', { name: 'Player', exact: true });
+	await expect(personal.locator('.title')).toHaveText('Tidal Notions');
+	await expect.poll(() => page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+	await expect(radioPlayer).toHaveCount(0);
+	await expect(page.locator('audio')).toHaveAttribute('src', /\/tracks\/trk-105\/stream/);
+
+	// Restart Radio, then Shuffle from the playlist page: the preference must
+	// survive the Radio preemption instead of silently playing in order.
+	await page.goto('/radio');
+	await radioPlay.click();
+	await expect(radioPlayer).toBeVisible();
+	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
+	await page.goto('/library/playlists');
+	await page.locator('.playlist-card', { hasText: name }).click();
+	await page.waitForURL(/\/playlist\/pl-/);
+	const shuffle = page
+		.getByRole('group', { name: 'Playlist actions' })
+		.getByRole('button', { name: 'Shuffle' });
+	await expect(shuffle).toBeEnabled();
+	await shuffle.click();
+	await expect(personal.locator('.title')).toHaveText('Tidal Notions');
+	await expect.poll(() => page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+	await expect(radioPlayer).toHaveCount(0);
+	await expect(personal.getByRole('button', { name: 'Shuffle' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('Play on waits for a live target and transfers a paused station without starting audio', async ({ page, browser, baseURL }) => {
 	const context = await browser.newContext({ baseURL });
 	try {
@@ -358,7 +423,7 @@ test('Play on waits for a live target and transfers a paused station without sta
 			await tab.getByRole('button', { name: 'Sign in' }).click();
 			await tab.waitForURL('/');
 			await tab.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
-			await expect(tab.getByRole('button', { name: 'Play Radio' })).toBeVisible();
+			await expect(tab.getByRole('button', { name: 'Play Radio', exact: true })).toBeVisible();
 		}
 		const snapshot = async (tab: Page) => {
 			const id = await tab.evaluate(() => sessionStorage.getItem('music.clientId') ?? '');
@@ -384,7 +449,7 @@ test('Play on waits for a live target and transfers a paused station without sta
 			await row.click();
 		};
 
-		await page.getByRole('button', { name: 'Play Radio' }).click();
+		await page.getByRole('button', { name: 'Play Radio', exact: true }).click();
 		await expect.poll(() => station.presence.at(-1)).toBe(true);
 		await expect.poll(async () => (await snapshot(page)).station?.playing).toBe(true);
 		await target.evaluate(() => {
@@ -438,10 +503,8 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 	await page.goto('/party');
 	await page.getByLabel('Party name').fill('Radio listening test');
 	await page.getByRole('button', { name: 'Start a party', exact: true }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Close Invite' }).click();
-
-	const settings = page.getByRole('button', { name: 'Party settings', exact: true });
-	await settings.click();
+	await expect(page.locator('.party-hub')).toBeVisible();
+	await expect(page.locator('dialog[open]')).toHaveCount(0);
 	const switchSource = page.getByRole('button', { name: 'Switch to Live Radio' });
 	for (const width of [320, 390, 768, 1440]) {
 		await page.setViewportSize({ width, height: 844 });
@@ -457,20 +520,25 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 	}
 	await switchSource.click();
 	await expect(page.getByRole('button', { name: 'Switch to queue' })).toBeVisible();
-	await page.getByRole('button', { name: 'Close Party settings' }).click();
-	await expect(page.getByText('Current Track', { exact: true }).first()).toBeVisible();
-	await page.getByRole('button', { name: 'Listen on this device' }).click();
+	// A radio room replaces the normal player bar with the station player.
+	const partyPlayer = page.getByRole('region', { name: 'Radio player', exact: true });
+	await expect(partyPlayer).toBeVisible();
+	await partyPlayer.locator('.play').click();
 	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
-	const partyPlayer = page.getByRole('region', { name: 'Live Radio', exact: true });
-	await partyPlayer.getByRole('button', { name: 'Pause', exact: true }).click();
+	await expect.poll(async () => (await partyPlayer.locator('.play').getAttribute('aria-label'))).toBe(
+		'Pause Radio'
+	);
+	await partyPlayer.locator('.play').click();
 	await expect.poll(() => fixture.presence.at(-1)).toBe(false);
-	await partyPlayer.getByRole('button', { name: 'Resume', exact: true }).click();
+	await expect.poll(async () => (await partyPlayer.locator('.play').getAttribute('aria-label'))).toBe(
+		'Resume Radio'
+	);
+	await partyPlayer.locator('.play').click();
 	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
-	await settings.click();
+	// Switching back restores the shared queue player and stops local radio.
 	await page.getByRole('button', { name: 'Switch to queue' }).click();
 	await expect.poll(() => fixture.presence.at(-1)).toBe(false);
-	await page.getByRole('button', { name: 'Close Party settings' }).click();
 	await expect.poll(() => page.evaluate(() => document.querySelector('audio')?.paused)).toBe(true);
 	await expect(page.getByRole('region', { name: 'Radio player' })).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+	await expect(page.locator('.party-hub')).toBeVisible();
 });

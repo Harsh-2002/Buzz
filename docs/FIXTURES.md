@@ -248,8 +248,11 @@ state it needs.
 
 ### Party rooms (Phase 1.5+)
 
-Party rooms are in-memory in both implementations and add nothing to
-`fixtures/seed/library.json`; no room, invite, member, or queue row is seeded.
+Party rooms add nothing to `fixtures/seed/library.json`; no room, invite,
+member, or queue row is seeded. The Go service persists live rooms in SQLite;
+the Node fixture app is in-memory and mirrors the wire contract, so restart
+persistence and additive migrations are covered by Go tests while the fixture
+covers HTTP shapes, statuses, permissions, queue edits and exact keys.
 
 - The Node fixture app adds `usr-c`/`demo-c` at startup so a room can have
   three sessions for presence, member removal, and host transfer. The Go
@@ -259,14 +262,32 @@ Party rooms are in-memory in both implementations and add nothing to
   direct-play path) and `trk-party-flac` (FLAC marked unconvertible so the
   progressive path returns `415 unsupported_media`). They are reachable by
   track ID for room tests, not by search or catalog list.
-- Rooms are invite-only; the invite is opaque, returned only in JSON, and
-  rotates on request. A stale write revision returns `409 conflict`; an
-  unknown room, non-member, or invalid invite returns `404 not_found`.
-- Limits are shared: 16 live rooms total and 2 per host, 8 members and 50
-  entries per room, 64 event streams total / 4 per session across rooms, and
-  room audio of 16 direct streams total / 2 per member plus 8 progressive
-  streams total / 1 per member. Room state and open streams end with the
-  process or a 4-hour TTL from creation.
+- Rooms are private by default or public with a revocable link; invites are
+  opaque, returned only in JSON, and rotate on request. A stale write revision
+  returns `409 conflict`; an unknown room, non-member, or invalid invite
+  returns `404 not_found`. Private rooms reject every guest route as unknown.
+- Limits are shared: 16 live rooms total (8 public), 2 per host, 8 members and
+  **500 entries** per room, 64 event streams total / 4 per session across
+  rooms, room audio of 16 direct streams total / 2 per member plus 8
+  progressive streams total / 1 per member, 64 joined people and 6 guests per
+  room. Room state survives a restart in Go; the fixture's timers are `unref`ed
+  so long songs never hold a test process open.
+- Member snapshots carry `settings.{membersCanAdd,membersCanControl,guestAudio}`
+  (both add/control default true), `limits.entries: 500`, and a nullable
+  sanitized member-only `context`. `PUT /settings` accepts `membersCanControl`;
+  non-host playback writes and batch `replace` enforce add/control, and
+  guest snapshots carry `permissions: {add, controlPlayback}` without `context`.
+- `POST /party/rooms` atomically seeds an optional `queue` (`trackIds`,
+  `currentIndex`, `positionMs`, `playing`, sanitized `context`) and `source`
+  (`queue` or `radio` when the fixture has Radio enabled); hidden/unknown seed
+  tracks return `404` before a room exists, duplicates stay separate entries,
+  and the create response resolves tracks. `POST …/queue/batch` mirrors
+  `replace`/`append`/`next` with all-or-nothing validation, 500-entry cap,
+  permissions, host-only `source:"queue"` radio switch, playable check on a
+  replaced current entry, one revision bump and one event; empty replace clears
+  queue/playback/context. The single member and guest add routes keep the
+  current-or-waiting duplicate refusal (`409 already_queued`), while seeds,
+  batches, reorder, playback pick and `ended` preserve duplicates.
 - Guest phone listening (`settings.guestAudio`, on from link creation) is
   mirrored: off answers `409 in_person_only`; on, a guest negotiates and
   streams only the current/next entry by opaque entry ID against the host's
@@ -274,13 +295,13 @@ Party rooms are in-memory in both implementations and add nothing to
   track IDs) so no upstream identifier reaches a guest. The fixture serves
   whole buffers, so the stream caps are shape-checked there and enforced in
   the Go tests.
-- Jam parity is mirrored with the same shapes and rules: any member may
-  write playback (the `ended` hint included), the server auto-advances the
-  queue on a per-room timer (30-minute fallback duration), and guests get
-  `search` (opaque `gt_…` tokens, 30/min per session, 120/min per room),
-  queue add/delete-own and playback writes (60/min per session) under the
-  same revision, duplicate, `membersCanAdd`, ban and expiry rules. The
-  fixture's timers are `unref`ed so long songs never hold a test process open.
+- Jam parity is mirrored with the same shapes and rules: playback writes
+  require `membersCanControl` for non-hosts (the `ended` hint included), the
+  server auto-advances the queue on a per-room timer (30-minute fallback
+  duration), and guests get `search` (opaque `gt_…` tokens, 30/min per session,
+  120/min per room), queue add/delete-own and playback writes (60/min per
+  session) under the same revision, duplicate, `membersCanAdd`,
+  `membersCanControl`, ban and expiry rules.
 
 ### Devices (Play on)
 

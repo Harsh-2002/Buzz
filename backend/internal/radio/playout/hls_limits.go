@@ -98,7 +98,24 @@ func (e *Engine) AcquireHLSLease(sessionID string) (string, error) {
 	defer e.leaseMu.Unlock()
 	e.cleanupLeasesLocked(nowMS)
 	if len(e.sessionLeases[sessionID]) >= HLSMaxPerSession {
-		return "", &LimitError{Reason: "hls lease limit", RetryAfter: e.leaseRetryAfter(nowMS, sessionID)}
+		// A reconnect, tab reload, or codec fallback negotiates again before
+		// an old lease is idle. Reclaim this session's oldest lease instead of
+		// locking the listener out with a "limiting retries" error.
+		var oldest string
+		var oldestSeen int64
+		for id := range e.sessionLeases[sessionID] {
+			lease := e.leases[id]
+			if lease == nil {
+				continue
+			}
+			if oldest == "" || lease.LastSeenMS < oldestSeen {
+				oldest = id
+				oldestSeen = lease.LastSeenMS
+			}
+		}
+		if oldest != "" {
+			e.removeLeaseLocked(oldest)
+		}
 	}
 	if len(e.leases) >= HLSMaxLeasesGlobal {
 		return "", &LimitError{Reason: "global hls lease limit", RetryAfter: e.leaseRetryAfter(nowMS, "")}
@@ -166,19 +183,27 @@ func (e *Engine) HLSLeaseCount() int {
 	return len(e.leases)
 }
 
+func (e *Engine) removeLeaseLocked(id string) {
+	lease := e.leases[id]
+	if lease == nil {
+		return
+	}
+	if lease.audioExpiry != nil {
+		lease.audioExpiry.Stop()
+	}
+	delete(e.leases, id)
+	if sessions := e.sessionLeases[lease.SessionID]; sessions != nil {
+		delete(sessions, id)
+		if len(sessions) == 0 {
+			delete(e.sessionLeases, lease.SessionID)
+		}
+	}
+}
+
 func (e *Engine) cleanupLeasesLocked(nowMS int64) {
 	for id, lease := range e.leases {
 		if nowMS-lease.LastSeenMS > int64(HLSLeaseIdle/time.Millisecond) {
-			if lease.audioExpiry != nil {
-				lease.audioExpiry.Stop()
-			}
-			delete(e.leases, id)
-			if sessions := e.sessionLeases[lease.SessionID]; sessions != nil {
-				delete(sessions, id)
-				if len(sessions) == 0 {
-					delete(e.sessionLeases, lease.SessionID)
-				}
-			}
+			e.removeLeaseLocked(id)
 		}
 	}
 }

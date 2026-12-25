@@ -183,17 +183,36 @@ self.addEventListener('fetch', (event) => {
 
 	if (request.mode === 'navigate') {
 		event.respondWith(
-			fetch(request)
-				.then((response) => response)
-				.catch(async () => {
-					const cache = await currentCache();
+			(async () => {
+				const cache = await currentCache();
+				const cachedShell = async () =>
+					(await cache.match('/200.html', { ignoreVary: true })) ||
+					(await cache.match('/', { ignoreVary: true })) ||
+					(await cache.match('/offline.html', { ignoreVary: true }));
+				// A weak network can connect without ever answering. Race the
+				// network against a short deadline and boot the cached shell
+				// instead of leaving the installed app blank.
+				const controller = new AbortController();
+				const timer = setTimeout(() => controller.abort(), 1500);
+				try {
+					const response = await Promise.race([
+						fetch(request, { signal: controller.signal }),
+						new Promise((_, reject) => {
+							controller.signal.addEventListener('abort', () => reject(new Error('navigation timeout')), {
+								once: true
+							});
+						})
+					]);
+					return response;
+				} catch {
 					return (
-						(await cache.match('/200.html', { ignoreVary: true })) ||
-						(await cache.match('/', { ignoreVary: true })) ||
-						(await cache.match('/offline.html', { ignoreVary: true })) ||
+						(await cachedShell()) ||
 						new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } })
 					);
-				})
+				} finally {
+					clearTimeout(timer);
+				}
+			})()
 		);
 		return;
 	}

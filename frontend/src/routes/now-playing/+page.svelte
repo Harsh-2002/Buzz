@@ -10,6 +10,7 @@
 	import { formatDuration } from '#lib/format.ts';
 	import DevicesButton from '#lib/components/DevicesButton.svelte';
 	import { favorites } from '#lib/state/favorites.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { devices } from '#lib/devices/store.svelte.ts';
 	import { playingOnLabel } from '#lib/devices/state.ts';
@@ -22,9 +23,11 @@
 
 	const TAB_KEY = 'music.nowPlayingTab';
 
-	let current = $derived(player.current);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let partyCanControl = $derived(partySession.canControl);
+	let current = $derived(partyQueue ? partySession.currentItem : player.current);
 	// Controller mode mirrors the active device; local mode is untouched.
-	let ctrl = $derived(devices.remoteLive);
+	let ctrl = $derived(devices.remoteLive && !partySession.room);
 	let remoteEntry = $derived(devices.remoteCurrent);
 	// This device may have just been the player: its own copy of the same song
 	// covers the moment before the full read of the remote one lands.
@@ -35,12 +38,21 @@
 		ctrl ? (devices.remoteTrack ?? sameSongHere?.track ?? null) : (current?.track ?? null)
 	);
 	let hasDispTrack = $derived(Boolean(current) || (ctrl && remoteEntry !== null));
-	let dispPosition = $derived(ctrl ? devices.remotePositionMs : player.positionMs);
-	let dispDuration = $derived(
-		ctrl ? (devices.remoteTrack?.durationMs ?? remoteEntry?.durationMs ?? 0) : player.durationMs
+	let dispPosition = $derived(
+		partyQueue ? partySession.positionMs : ctrl ? devices.remotePositionMs : player.positionMs
 	);
-	let dispPlaying = $derived(ctrl ? devices.remotePlaying : player.playing);
+	let dispDuration = $derived(
+		partyQueue
+			? partySession.durationMs
+			: ctrl
+				? (devices.remoteTrack?.durationMs ?? remoteEntry?.durationMs ?? 0)
+				: player.durationMs
+	);
+	let dispPlaying = $derived(
+		partyQueue ? partySession.playing : ctrl ? devices.remotePlaying : player.playing
+	);
 	let deviceLine = $derived.by(() => {
+		if (partyQueue) return partySession.live ? '' : 'Reconnecting…';
 		if (!ctrl) return '';
 		if (devices.connection === 'reconnecting') return 'Reconnecting…';
 		if (devices.pendingTransfer?.blocked) {
@@ -61,7 +73,7 @@
 		ctrl && remoteEntry ? remoteEntry.subtitle || 'Song' : (current?.subtitle ?? 'Choose a track.')
 	);
 	let favoriteFailure = $derived(dispTrack ? favorites.failureFor(dispTrack.id) : null);
-	let playContext = $derived(player.playContext);
+	let playContext = $derived(partyQueue ? partySession.playContext : player.playContext);
 	let contextTitle = $derived(playContext?.title ?? 'Queue');
 	let contextHref = $derived(
 		safeInternalHref(playContext?.href ?? (playContext ? undefined : '/queue'))
@@ -158,10 +170,15 @@
 	}
 
 	function playSimilar(): void {
+		if (partySession.room) return;
 		if (current) void player.playSimilar(current);
 	}
 
 	function togglePlay(): void {
+		if (partySession.room) {
+			partySession.toggleForListener();
+			return;
+		}
 		if (ctrl) {
 			if (devices.remoteBlocked || devices.playback?.blocked) {
 				devices.showNotice(
@@ -178,6 +195,10 @@
 	}
 
 	function seekTo(positionMs: number): void {
+		if (partyQueue) {
+			if (partyCanControl) void partySession.seek(positionMs);
+			return;
+		}
 		if (ctrl) {
 			void devices.dispatch(
 				'seek',
@@ -190,12 +211,14 @@
 	}
 
 	function stepNext(): void {
-		if (ctrl) void devices.dispatch('next');
+		if (partyQueue) void partySession.next();
+		else if (ctrl) void devices.dispatch('next');
 		else void player.next();
 	}
 
 	function stepPrevious(): void {
-		if (ctrl) void devices.dispatch('previous');
+		if (partyQueue) void partySession.previous();
+		else if (ctrl) void devices.dispatch('previous');
 		else void player.previous();
 	}
 
@@ -382,7 +405,7 @@
 					max={Math.max(0, dispDuration)}
 					value={dispPosition}
 					step="1000"
-					disabled={!hasDispTrack}
+					disabled={!hasDispTrack || (partyQueue ? !partyCanControl : player.leased)}
 					aria-label="Seek"
 					aria-valuetext={`${formatDuration(dispPosition)} of ${formatDuration(dispDuration)}`}
 					style={`--seek-progress:${progress}%`}
@@ -396,7 +419,7 @@
 					class="icon-button mobile-action"
 					type="button"
 					aria-label="Play similar"
-					disabled={!current || ctrl}
+					disabled={!current || ctrl || player.lockedByParty || Boolean(partySession.room)}
 					onclick={playSimilar}
 				>
 					<Icon name="sparkle" size={20} />
@@ -405,7 +428,7 @@
 					class="icon-button"
 					type="button"
 					aria-label="Previous"
-					disabled={!hasDispTrack}
+					disabled={!hasDispTrack || (partyQueue ? !partyCanControl : player.leased)}
 					onclick={stepPrevious}
 				>
 					<Icon name="previous" size={24} />
@@ -414,8 +437,8 @@
 					class="play"
 					type="button"
 					aria-label={dispPlaying ? 'Pause' : 'Play'}
-					disabled={!hasDispTrack}
-					aria-busy={ctrl ? false : player.buffering}
+					disabled={!hasDispTrack || (!partyQueue && player.lockedByParty)}
+					aria-busy={ctrl ? false : partyQueue ? partySession.audioState === 'loading' : player.buffering}
 					onclick={togglePlay}
 				>
 					<Icon name={dispPlaying ? 'pause' : 'play'} size={26} filled />
@@ -424,7 +447,7 @@
 					class="icon-button"
 					type="button"
 					aria-label="Next"
-					disabled={!hasDispTrack}
+					disabled={!hasDispTrack || (partyQueue ? !partyCanControl : player.leased)}
 					onclick={stepNext}
 				>
 					<Icon name="next" size={24} />
@@ -436,27 +459,38 @@
 				{/if}
 			</div>
 
-			{#if player.error}
+			{#if player.error && !partyQueue}
 				<PlaybackAlert variant="panel" />
 			{:else}
 				<p class="status" class:error={Boolean(favoriteFailure)} aria-live="polite">
 					{favoriteFailure ??
 						devices.notice ??
-						(ctrl
-							? deviceLine
-							: (player.notice ??
-								(player.buffering
-									? 'Buffering…'
-									: player.playing
-										? 'Playing'
-										: current
+						(partyQueue
+							? (partySession.notice ||
+								(!partySession.live
+									? 'Reconnecting…'
+									: partySession.audioProblem
+										? partySession.audioProblem
+										: !partySession.playing
 											? 'Paused'
-											: '')))}
+											: partySession.audioState === 'loading'
+												? 'Connecting…'
+												: 'Playing'))
+							: ctrl
+								? deviceLine
+								: (player.notice ??
+									(player.buffering
+										? 'Buffering…'
+										: player.playing
+											? 'Playing'
+											: current
+												? 'Paused'
+												: '')))}
 				</p>
 			{/if}
 
 			<div class="secondary">
-				<button class="np-pill" type="button" disabled={!current || ctrl} onclick={playSimilar}>
+				<button class="np-pill" type="button" disabled={!current || ctrl || player.lockedByParty || Boolean(partySession.room)} onclick={playSimilar}>
 					<Icon name="sparkle" size={18} />
 					Play similar
 				</button>

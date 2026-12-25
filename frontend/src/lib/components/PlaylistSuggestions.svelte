@@ -151,7 +151,7 @@
 	// Preview-play the suggestions as a queue from the tapped row; Add below
 	// stays the explicit commit to the playlist.
 	function playSuggestion(entry: Suggestion): void {
-		if (player.leased) return;
+		if (player.lockedByParty) return;
 		const tracks = items.map((item) => item.track);
 		const index = tracks.findIndex((track) => track.id === entry.track.id);
 		if (index < 0) return;
@@ -244,7 +244,7 @@
 							<button
 								class="row-hit"
 								type="button"
-								disabled={player.leased}
+								disabled={player.lockedByParty}
 								aria-label={`Play ${entry.track.title}`}
 								onclick={() => playSuggestion(entry)}
 							></button>

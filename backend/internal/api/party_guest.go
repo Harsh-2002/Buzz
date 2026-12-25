@@ -158,6 +158,8 @@ type partyCreateBody struct {
 	Visibility           *string         `json:"visibility"`
 	GuestLinkMinutes     *int            `json:"guestLinkMinutes"`
 	GuestAcknowledgement *bool           `json:"guestAcknowledgement"`
+	Source               json.RawMessage `json:"source"`
+	Queue                json.RawMessage `json:"queue"`
 	Access               json.RawMessage `json:"access"`
 	Audio                json.RawMessage `json:"audio"`
 }
@@ -820,6 +822,11 @@ type guestLimitsDTO struct {
 	Entries int `json:"entries"`
 }
 
+type guestPermissionsDTO struct {
+	Add             bool `json:"add"`
+	ControlPlayback bool `json:"controlPlayback"`
+}
+
 type guestEntryDTO struct {
 	ID         string  `json:"id"`
 	Title      string  `json:"title"`
@@ -843,18 +850,19 @@ type guestAudioDTO struct {
 // guestSnapshot is a separate type, built from room state alone. It is never a
 // filtered member snapshot, so a new member field cannot leak to a guest.
 type guestSnapshot struct {
-	Source                string           `json:"source"`
-	RadioListeningAllowed bool             `json:"radioListeningAllowed"`
-	ID                    string           `json:"id"`
-	Name                  string           `json:"name"`
-	Visibility            string           `json:"visibility"`
-	Revision              uint64           `json:"revision"`
-	You                   string           `json:"you"`
-	Members               []guestMemberDTO `json:"members"`
-	Limits                guestLimitsDTO   `json:"limits"`
-	Entries               []guestEntryDTO  `json:"entries"`
-	Playback              partyPlayback    `json:"playback"`
-	GuestAudio            guestAudioDTO    `json:"guestAudio"`
+	Source                string              `json:"source"`
+	RadioListeningAllowed bool                `json:"radioListeningAllowed"`
+	ID                    string              `json:"id"`
+	Name                  string              `json:"name"`
+	Visibility            string              `json:"visibility"`
+	Revision              uint64              `json:"revision"`
+	You                   string              `json:"you"`
+	Members               []guestMemberDTO    `json:"members"`
+	Limits                guestLimitsDTO      `json:"limits"`
+	Permissions           guestPermissionsDTO `json:"permissions"`
+	Entries               []guestEntryDTO     `json:"entries"`
+	Playback              partyPlayback       `json:"playback"`
+	GuestAudio            guestAudioDTO       `json:"guestAudio"`
 }
 
 type guestSessionDTO struct {
@@ -871,8 +879,11 @@ func (r *partyRoom) guestView(memberID string, now time.Time) guestSnapshot {
 	out := guestSnapshot{
 		Source: r.source.name(),
 		ID:     r.id, Name: r.name, Visibility: r.visibility(), Revision: r.revision, You: memberID,
-		Members:  make([]guestMemberDTO, 0, len(r.members)),
-		Limits:   guestLimitsDTO{Members: maxPartyMembers, Guests: r.guestMax, Entries: maxPartyEntries},
+		Members: make([]guestMemberDTO, 0, len(r.members)),
+		Limits:  guestLimitsDTO{Members: maxPartyMembers, Guests: r.guestMax, Entries: maxPartyEntries},
+		Permissions: guestPermissionsDTO{
+			Add: r.settings.MembersCanAdd, ControlPlayback: r.settings.MembersCanControl,
+		},
 		Entries:  make([]guestEntryDTO, 0, len(r.entries)),
 		Playback: r.playback,
 		GuestAudio: guestAudioDTO{

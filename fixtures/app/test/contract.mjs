@@ -662,7 +662,7 @@ try {
 	let { room, invite } = createdRoom.json;
 	const roomPath = `/api/v1/party/rooms/${room.id}`;
 	assert.deepEqual(Object.keys(room).sort(), [
-		'entries', 'host', 'id', 'limits', 'members', 'name', 'playback',
+		'context', 'entries', 'host', 'id', 'limits', 'members', 'name', 'playback',
 		'radioListeningAllowed', 'revision', 'settings', 'source', 'visibility', 'you'
 	].sort());
 	assert.equal(room.visibility, 'private');
@@ -675,8 +675,9 @@ try {
 	assert.deepEqual(room.members[0], {
 		id: room.you, name: userA.name, host: true, online: false, kind: 'member'
 	});
-	assert.deepEqual(room.settings, { membersCanAdd: true, guestAudio: false });
-	assert.deepEqual(room.limits, { members: 8, entries: 50 });
+	assert.deepEqual(room.settings, { membersCanAdd: true, membersCanControl: true, guestAudio: false });
+	assert.deepEqual(room.limits, { members: 8, entries: 500 });
+	assert.equal(room.context, null);
 	assert.deepEqual(room.entries, []);
 	assert.equal(room.playback.entryId, null);
 	assert.equal(room.playback.playing, false);

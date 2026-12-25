@@ -1,5 +1,12 @@
 import { ApiError, request } from '#lib/api/client.ts';
-import { radio, retainRadio, stopRadioPlayback, stopStationPlayback, toggleRadioPlayback } from '#lib/radio/index.ts';
+import {
+	adoptRadioPlayback,
+	radio,
+	retainRadio,
+	stopRadioPlayback,
+	stopStationPlayback,
+	toggleRadioPlayback
+} from '#lib/radio/index.ts';
 import {
 	attachPartyAudio,
 	PartyAudioUnavailableError,
@@ -14,19 +21,49 @@ import {
 	roomPosition,
 	watchPartyRoom,
 	type PartyAudioStream,
+	type PartyBatchRequest,
 	type PartyCapabilities,
 	type PartyCreateOptions,
+	type PartyEntry,
 	type PartyGuestLinkResult,
 	type PartyJoinedList,
 	type PartyJoinedPerson,
-	type PartySnapshot,
 	type PartySource,
+	type PartySnapshot,
 	type PartyVisibility
 } from '#lib/state/party.ts';
 import { anchorKey, shouldAcceptSnapshot } from '#lib/state/party-snapshot.ts';
 import { network } from '#lib/state/network.svelte.ts';
-import { detectAudioFormats, player, type PlayerAudioLease } from '#lib/state/player.svelte.ts';
+import {
+	detectAudioFormats,
+	player,
+	trackArtUrl,
+	type PlayerAudioLease,
+	type QueueItem,
+	type PlayContext
+} from '#lib/state/player.svelte.ts';
+import { setPartyPlaybackBridge } from '#lib/state/party-bridge.ts';
+import { shuffleUpcoming } from '#lib/state/queue-order.ts';
 import { session } from '#lib/state/session.svelte.ts';
+
+function partyEntryItem(entry: PartyEntry): QueueItem {
+	const track = entry.track;
+	return {
+		entryId: entry.id,
+		id: track?.id ?? entry.id,
+		title: track?.title ?? 'Unavailable song',
+		subtitle: track
+			? [track.artist?.name, track.album?.title].filter(Boolean).join(' · ') || 'Song'
+			: 'Not available to your library',
+		artUrl: track ? trackArtUrl(track.album?.id ?? null, track.id) : null,
+		durationMs: track?.durationMs ?? entry.track?.durationMs ?? 0,
+		artistId: track?.artist?.id ?? null,
+		albumId: track?.album?.id ?? null,
+		track,
+		source: 'queue',
+		unavailable: !track
+	};
+}
 
 export type PartyPhase = 'idle' | 'opening' | 'joining' | 'joined' | 'ended' | 'unavailable';
 
@@ -117,6 +154,9 @@ class PartySessionStore {
 	private endedTimer: ReturnType<typeof setTimeout> | undefined;
 	private endedInFlight = false;
 	private endedSentAnchor: string | null = null;
+	private mappedRoom: PartySnapshot | null = null;
+	private mappedItems: QueueItem[] = [];
+	private restoringFor: string | null = null;
 
 	get active(): boolean {
 		return this.room !== null;
@@ -130,6 +170,21 @@ class PartySessionStore {
 
 	get radioListening(): boolean {
 		return this.radioRequested && radio.player.audioElement !== null;
+	}
+	/** The listener's own playback problem, never a room-wide failure. */
+	get audioProblem(): string | null {
+		switch (this.audioState) {
+			case 'unavailable':
+				return 'This song can’t play on this device.';
+			case 'error':
+				return 'Audio stopped. Press play to retry.';
+			case 'blocked':
+				return 'Tap to listen.';
+			case 'missing':
+				return 'This song is no longer in the queue.';
+			default:
+				return null;
+		}
 	}
 
 	get currentIndex(): number {
@@ -168,6 +223,73 @@ class PartySessionStore {
 		return Boolean(this.room && (this.room.host || this.room.settings.membersCanAdd));
 	}
 
+	get canControl(): boolean {
+		return Boolean(this.room && (this.room.host || this.room.settings.membersCanControl));
+	}
+
+	get canReplaceQueue(): boolean {
+		const room = this.room;
+		if (!room) return false;
+		if (room.host) return true;
+		return room.source !== 'radio' && room.settings.membersCanControl && room.settings.membersCanAdd;
+	}
+
+	get queueItems(): QueueItem[] {
+		const room = this.room;
+		if (!room) return [];
+		if (this.mappedRoom !== room) {
+			this.mappedRoom = room;
+			this.mappedItems = room.entries.map(partyEntryItem);
+		}
+		return this.mappedItems;
+	}
+
+	get currentItem(): QueueItem | null {
+		const at = this.currentIndex;
+		return at >= 0 ? (this.queueItems[at] ?? null) : null;
+	}
+
+	get upNextItems(): QueueItem[] {
+		const room = this.room;
+		if (!room) return [];
+		const at = this.currentIndex;
+		return at >= 0 ? this.queueItems.slice(at + 1) : this.queueItems;
+	}
+
+	get previousItem(): QueueItem | null {
+		const at = this.currentIndex;
+		return at > 0 ? (this.queueItems[at - 1] ?? null) : null;
+	}
+
+	get playContext(): PlayContext | null {
+		const room = this.room;
+		if (!room) return null;
+		if (room.context) return room.context;
+		if (room.source === 'radio') {
+			return { kind: 'queue', title: 'Live Radio', href: '/radio' };
+		}
+		return {
+			kind: 'queue',
+			title: room.name ? `Party · ${room.name}` : 'Party',
+			href: '/party'
+		};
+	}
+
+	get durationMs(): number {
+		return this.currentItem?.durationMs ?? this.currentTrack?.durationMs ?? 0;
+	}
+
+	get playing(): boolean {
+		return Boolean(this.room?.source === 'queue' && this.room.playback.playing);
+	}
+
+	isTrackQueued(trackId: string): boolean {
+		const room = this.room;
+		if (!room) return false;
+		const at = Math.max(0, this.currentIndex);
+		return room.entries.slice(at).some((entry) => entry.track?.id === trackId);
+	}
+
 	get me() {
 		const room = this.room;
 		return room ? (room.members.find((member) => member.id === room.you) ?? null) : null;
@@ -195,6 +317,7 @@ class PartySessionStore {
 				signal: requestController.signal
 			});
 			if (requestController.signal.aborted) return false;
+			if (snapshot.source === 'radio') this.stopPersonalOutput();
 			this.accept(snapshot, true, performance.now());
 			this.watch();
 			return true;
@@ -223,6 +346,7 @@ class PartySessionStore {
 				signal: requestController.signal
 			});
 			if (requestController.signal.aborted) return false;
+			if (snapshot.source === 'radio') this.stopPersonalOutput();
 			this.accept(snapshot, true, performance.now());
 			this.watch();
 			return true;
@@ -263,6 +387,8 @@ class PartySessionStore {
 				body.guestLinkMinutes = options.guestLinkMinutes ?? 120;
 				body.guestAcknowledgement = true;
 			}
+			if (options.source) body.source = options.source;
+			if (options.queue) body.queue = options.queue;
 			const result = await request<
 				{ room: PartySnapshot; invite: string } & Partial<PartyGuestLinkResult>
 			>('/party/rooms', {
@@ -324,6 +450,7 @@ class PartySessionStore {
 		}
 		const wasRadio = this.room?.source === 'radio';
 		this.room = snapshot;
+		this.rememberRoom(snapshot.id);
 		this.phase = 'joined';
 		this.live = fresh;
 		this.playbackAt = receivedAt;
@@ -338,6 +465,12 @@ class PartySessionStore {
 			else this.releasePartyRadio();
 		} else {
 			if (wasRadio) this.releasePartyRadio();
+			if (!this.leased) {
+				// Entering a shared queue must not leave a hidden personal
+				// stream (or radio) playing under the Party player bar. This
+				// device listens only after its own Listen/Play gesture.
+				this.stopPersonalOutput();
+			}
 			this.controller?.update(snapshot, { receivedAt, live: fresh });
 		}
 		// Fresh state is the best moment to retry an unacknowledged end hint.
@@ -359,17 +492,81 @@ class PartySessionStore {
 		options: { ended?: boolean } = {}
 	): Promise<void> {
 		if (this.room?.source === 'radio') return;
+		if (!this.canControl) {
+			this.notice = 'Only the host controls playback.';
+			return;
+		}
 		const body: Record<string, unknown> = { entryId, playing, positionMs };
 		if (options.ended) body.ended = true;
 		const result = await this.send('/playback', 'PUT', body);
 		if (result.ok && result.room) this.acceptFromWrite(result.room);
 	}
 
+	/**
+	 * The play/pause gesture from any player surface. It starts this device's
+	 * room listener where needed, toggles the shared anchor when the caller
+	 * may control it, and otherwise only pauses or resumes local listening.
+	 * A Live Radio room has no shared playhead: the button controls the local
+	 * radio stream.
+	 */
+	toggleForListener(): void {
+		const room = this.room;
+		if (!room) return;
+		if (room.source === 'radio') {
+			if (!this.radioListening) {
+				this.listen();
+				return;
+			}
+			if (radio.player.playing) radio.player.pause();
+			else radio.player.toggle();
+			return;
+		}
+		if (!this.leased) {
+			this.listen();
+			if (this.canControl && !this.playing && this.currentTrack) {
+				void this.togglePlayback();
+			}
+			return;
+		}
+		if (!this.canControl) {
+			if (this.listening) this.pauseListening();
+			return;
+		}
+		if (this.audioState === 'blocked' || this.audioState === 'error' || this.audioState === 'unavailable') {
+			this.retryListening();
+			return;
+		}
+		void this.togglePlayback();
+	}
 	async togglePlayback(): Promise<void> {
 		const room = this.room;
+		if (room?.source === 'radio') {
+			this.toggleForListener();
+			return;
+		}
 		const track = this.currentTrack;
 		if (!room || !track || !room.playback.entryId) return;
-		await this.updatePlayback(room.playback.entryId, !room.playback.playing, this.positionMs);
+		let position = this.positionMs;
+		if (!room.playback.playing && this.durationMs > 0 && position >= this.durationMs - 1000) {
+			position = 0;
+		}
+		await this.updatePlayback(room.playback.entryId, !room.playback.playing, position);
+	}
+
+	async playEntry(entryId: string): Promise<void> {
+		if (!this.canControl) {
+			this.notice = 'Only the host controls playback.';
+			return;
+		}
+		await this.updatePlayback(entryId, true, 0);
+	}
+
+	async seek(positionMs: number): Promise<void> {
+		const room = this.room;
+		if (!room || !room.playback.entryId) return;
+		const max = Math.max(0, this.durationMs);
+		const clamped = max > 0 ? Math.min(max, Math.max(0, Math.round(positionMs))) : Math.max(0, Math.round(positionMs));
+		await this.updatePlayback(room.playback.entryId, room.playback.playing, clamped);
 	}
 
 	async next(): Promise<void> {
@@ -392,7 +589,89 @@ class PartySessionStore {
 	}
 
 	async selectEntry(entryId: string): Promise<void> {
-		await this.updatePlayback(entryId, false, 0);
+		await this.playEntry(entryId);
+	}
+
+	private async batch(request: PartyBatchRequest): Promise<boolean> {
+		const room = this.room;
+		if (!room) return false;
+		const result = await this.send('/queue/batch', 'POST', { ...request });
+		if (result.ok && result.room) {
+			this.acceptFromWrite(result.room);
+			return true;
+		}
+		return false;
+	}
+
+	async playTracks(
+		trackIds: string[],
+		options: {
+			startIndex?: number;
+			positionMs?: number;
+			context?: PlayContext | null;
+			shuffle?: boolean;
+		} = {}
+	): Promise<boolean> {
+		const room = this.room;
+		if (!room || !this.canReplaceQueue) return false;
+		const ids = trackIds.filter(Boolean).slice(0, room.limits.entries);
+		if (ids.length === 0) return false;
+		const requested = Math.max(0, Math.min(options.startIndex ?? 0, ids.length - 1));
+		let ordered = ids;
+		if (options.shuffle && ids.length > 1) {
+			const first = ids[requested];
+			const rest = ids.filter((_, index) => index !== requested);
+			ordered = [first, ...shuffleUpcoming(rest)];
+		}
+		const wasRadio = room.source === 'radio';
+		const ok = await this.batch({
+			mode: 'replace',
+			trackIds: ordered,
+			currentIndex: options.shuffle && ids.length > 1 ? 0 : requested,
+			positionMs: Math.max(0, options.positionMs ?? 0),
+			playing: true,
+			context: options.context ?? room.context ?? null,
+			audioFormats: detectAudioFormats(),
+			...(wasRadio && room.host ? { source: 'queue' as const } : {})
+		});
+		if (ok) {
+			const title = options.context?.title ?? room.context?.title;
+			this.notice = title ? `Playing from ${title}.` : 'Playing in the party.';
+			// Playing an album/playlist from Radio preempts the station and
+			// starts this host's room listener in the same gesture.
+			if (wasRadio && room.host) this.listen();
+		}
+		return ok;
+	}
+
+	async appendTracks(trackIds: string[]): Promise<boolean> {
+		const room = this.room;
+		if (!room || !this.canAdd) {
+			this.notice = 'Only the host can add songs.';
+			return false;
+		}
+		const ids = trackIds.filter(Boolean);
+		if (ids.length === 0) return false;
+		// Queue entries are distinct even when they name the same track: an
+		// album or playlist can legitimately contain a song twice.
+		const ok = await this.batch({ mode: 'append', trackIds: ids });
+		if (ok) {
+			this.notice = ids.length === 1 ? 'Added to the queue.' : `Added ${ids.length} songs.`;
+		}
+		return ok;
+	}
+
+	async insertNextTracks(trackIds: string[]): Promise<boolean> {
+		const room = this.room;
+		if (!room || !this.canAdd) {
+			this.notice = 'Only the host can add songs.';
+			return false;
+		}
+		const ids = trackIds.filter(Boolean);
+		if (ids.length === 0) return false;
+		const ok = await this.batch({ mode: 'next', trackIds: ids });
+		if (ok) this.notice = 'Playing next.';
+		return ok;
 	}
 
 	async addTrack(trackId: string, title: string): Promise<boolean> {
@@ -413,9 +692,35 @@ class PartySessionStore {
 		}
 	}
 
+	async removeAt(index: number): Promise<void> {
+		const room = this.room;
+		const item = this.queueItems[index];
+		if (!room || !item?.entryId) return;
+		const entry = room.entries[index];
+		if (!entry) return;
+		if (!room.host && (entry.id === room.playback.entryId || entry.addedBy !== room.you)) {
+			this.notice = 'You can only remove songs you added.';
+			return;
+		}
+		await this.removeEntry(entry.id, item.title);
+	}
+
 	async moveEntry(entryId: string, index: number): Promise<void> {
 		const result = await this.send(`/queue/${encodeURIComponent(entryId)}/position`, 'PUT', { index });
 		if (result.ok && result.room) this.acceptFromWrite(result.room);
+	}
+
+	async moveAt(index: number, direction: -1 | 1): Promise<void> {
+		const room = this.room;
+		if (!room?.host) return;
+		const target = index + direction;
+		const entry = room.entries[index];
+		if (!entry || target < 0 || target >= room.entries.length) return;
+		await this.moveEntry(entry.id, target);
+	}
+
+	async clearUpcoming(): Promise<void> {
+		this.notice = 'Clear queue is not available in a party.';
 	}
 
 	async rename(name: string): Promise<boolean> {
@@ -433,6 +738,14 @@ class PartySessionStore {
 		if (result.ok && result.room) {
 			this.acceptFromWrite(result.room);
 			this.notice = value ? 'Members can add songs.' : 'Only you can add songs.';
+		}
+	}
+
+	async setMembersCanControl(value: boolean): Promise<void> {
+		const result = await this.send('/settings', 'PUT', { membersCanControl: value });
+		if (result.ok && result.room) {
+			this.acceptFromWrite(result.room);
+			this.notice = value ? 'Members can control playback.' : 'Only you control playback.';
 		}
 	}
 
@@ -656,9 +969,30 @@ class PartySessionStore {
 	}
 
 	async endRoom(): Promise<boolean> {
+		const snapshot = this.room;
+		const position = this.positionMs;
+		const wasPlaying = Boolean(snapshot?.playback.playing);
 		const result = await this.send('', 'DELETE', null);
 		if (!result.ok) return false;
 		this.reset('Party ended.');
+		// Ending the party hands the shared queue back to the host as their
+		// personal queue, where it left off; a paused party returns paused.
+		if (snapshot && snapshot.source === 'queue') {
+			const entries = snapshot.entries.filter(
+				(entry): entry is typeof entry & { track: NonNullable<typeof entry.track> } =>
+					Boolean(entry.track)
+			);
+			if (entries.length > 0) {
+				const tracks = entries.map((entry) => entry.track);
+				let startIndex = entries.findIndex((entry) => entry.id === snapshot.playback.entryId);
+				if (startIndex < 0) startIndex = 0;
+				void player
+					.playFromTracks(tracks, startIndex, 'queue', position, snapshot.context ?? undefined)
+					.then(() => {
+						if (!wasPlaying) player.pause();
+					});
+			}
+		}
 		return true;
 	}
 
@@ -671,9 +1005,18 @@ class PartySessionStore {
 		const room = this.room;
 		if (!room || !session.signedIn) return;
 		if (room.source === 'radio') {
-			if (!room.radioListeningAllowed || !this.live || !network.online) return;
-			stopStationPlayback();
-			if (toggleRadioPlayback(this.radioOwner)) {
+			if (!room.radioListeningAllowed) {
+				this.error = 'Live Radio isn’t available in this party.';
+				return;
+			}
+			if (!this.live || !network.online) return;
+			if (adoptRadioPlayback(this.radioOwner)) {
+				// Starting a party from Live Radio keeps the same stream. If the
+				// station was paused, the explicit gesture starts it.
+				if (!radio.player.playing && radio.player.audioElement?.paused) radio.player.toggle();
+				this.radioRequested = true;
+				this.error = '';
+			} else if (toggleRadioPlayback(this.radioOwner)) {
 				this.radioRequested = true;
 				this.error = '';
 			} else {
@@ -738,6 +1081,10 @@ class PartySessionStore {
 		if (!this.radioRequested) return;
 		this.radioRequested = false;
 		stopRadioPlayback(this.radioOwner);
+	}
+	private stopPersonalOutput(): void {
+		stopStationPlayback();
+		if (player.playbackActive) player.pause();
 	}
 
 	private releasePartyRadio(): void {
@@ -878,6 +1225,9 @@ class PartySessionStore {
 		const room = this.room;
 		if (!room || room.id !== end.roomId) return false;
 		if (room.playback.entryId !== end.entryId || !room.playback.playing) return true;
+		// Without playback permission the server refuses this hint. The room
+		// still advances on its own clock, so silence is the right fallback.
+		if (!this.canControl) return false;
 		const anchor = anchorKey(room.playback);
 		if (this.endedSentAnchor === anchor) return true;
 		const token = ++this.endedToken;
@@ -908,6 +1258,10 @@ class PartySessionStore {
 			return;
 		}
 		if (this.endedInFlight) return;
+		if (!this.canControl) {
+			this.clearEnded(pending);
+			return;
+		}
 		if (!session.canMutate || !network.online || session.offline || !this.live || this.busy) {
 			this.scheduleEndedHint(pending);
 			return;
@@ -1005,6 +1359,7 @@ class PartySessionStore {
 	private lost(cause: ApiError): void {
 		const wasMember = Boolean(this.room);
 		this.lastStatus = cause.status;
+		this.forgetRoom();
 		this.unwatch();
 		this.stopListening();
 		this.releasePartyRadio();
@@ -1048,11 +1403,66 @@ class PartySessionStore {
 		}
 	}
 
+	private roomStorageKey(): string | null {
+		const key = session.accountKey;
+		return key ? `music.party.room.${key}` : null;
+	}
+
+	private rememberRoom(id: string): void {
+		try {
+			const key = this.roomStorageKey();
+			if (key) localStorage.setItem(key, id);
+		} catch {
+			// Storage may be unavailable; the room still works in this tab.
+		}
+	}
+
+	private forgetRoom(): void {
+		try {
+			const key = this.roomStorageKey();
+			if (key) localStorage.removeItem(key);
+		} catch {
+			// Ignore storage failures.
+		}
+	}
+
+	/** Reattach the signed-in account's active party after reload/new tab. */
+	async restoreForAccount(accountKey: string): Promise<void> {
+		if (!accountKey || this.room || this.phase !== 'idle' || this.restoringFor === accountKey) return;
+		let id: string | null = null;
+		try {
+			id = localStorage.getItem(`music.party.room.${accountKey}`);
+		} catch {
+			return;
+		}
+		if (!id) return;
+		this.restoringFor = accountKey;
+		try {
+			const snapshot = await request<PartySnapshot>(partyPath(id));
+			if (this.room || this.phase !== 'idle' || session.accountKey !== accountKey) return;
+			this.targetId = snapshot.id;
+			if (snapshot.source === 'radio') this.stopPersonalOutput();
+			this.accept(snapshot, true, performance.now());
+			this.watch();
+		} catch (error) {
+			if (error instanceof ApiError && (error.status === 404 || error.status === 410 || error.status === 403)) {
+				try {
+					localStorage.removeItem(`music.party.room.${accountKey}`);
+				} catch {
+					// Ignore.
+				}
+			}
+		} finally {
+			if (this.restoringFor === accountKey) this.restoringFor = null;
+		}
+	}
+
 	private reset(notice: string): void {
 		this.openRequest?.abort();
 		this.openRequest = undefined;
 		this.writeRequest?.abort();
 		this.writeRequest = undefined;
+		this.forgetRoom();
 		this.unwatch();
 		this.stopListening();
 		this.releasePartyRadio();
@@ -1082,6 +1492,7 @@ class PartySessionStore {
 		this.writeRequest?.abort();
 		this.writeRequest = undefined;
 		this.busy = false;
+		this.forgetRoom();
 		this.stopListening();
 		this.releasePartyRadio();
 		this.clearEnded();
@@ -1116,3 +1527,23 @@ class PartySessionStore {
 }
 
 export const partySession = new PartySessionStore();
+
+setPartyPlaybackBridge({
+	active: () => Boolean(partySession.room),
+	canReplaceQueue: () => partySession.canReplaceQueue,
+	canAppendQueue: () => partySession.canAdd,
+	canControl: () => partySession.canControl,
+	playTracks: (trackIds, options) => partySession.playTracks(trackIds, options),
+	playEntry: (entryId) => partySession.playEntry(entryId),
+	appendTracks: (trackIds) => partySession.appendTracks(trackIds),
+	insertNextTracks: (trackIds) => partySession.insertNextTracks(trackIds),
+	togglePlayback: () => partySession.togglePlayback(),
+	toggleForListener: () => partySession.toggleForListener(),
+	next: () => partySession.next(),
+	previous: () => partySession.previous(),
+	seek: (positionMs) => partySession.seek(positionMs),
+	removeAt: (index) => partySession.removeAt(index),
+	moveAt: (index, direction) => partySession.moveAt(index, direction),
+	clearUpcoming: () => partySession.clearUpcoming(),
+	playing: () => partySession.playing
+});

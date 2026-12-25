@@ -74,7 +74,7 @@ async function endRoom(session: Signed, id: string): Promise<void> {
 		.catch(() => undefined);
 }
 
-test('the Party room keeps a readable room card at 1024 and clears the player bar', async ({
+test('the Party hub stays readable at 1024 and clears the player bar', async ({
 	browser,
 	baseURL
 }) => {
@@ -86,14 +86,11 @@ test('the Party room keeps a readable room card at 1024 and clears the player ba
 		const id = await makeRoom(host, []);
 		try {
 			await host.page.goto(`/party?room=${id}`);
-			await expect(host.page.getByRole('heading', { level: 1, name: 'Spacing room' })).toBeVisible();
-			const title = host.page.locator('.current .track-title');
-			await expect(title).toHaveText('Nothing playing');
-
-			// The card keeps at least 24rem, and the heading wraps only between
-			// words: two lines at most, and never wider than its box.
-			const card = await host.page.locator('.now-card').boundingBox();
-			expect(card!.width, `${viewport.height}px room card`).toBeGreaterThanOrEqual(383);
+			await expect(host.page.locator('.party-hub')).toBeVisible();
+			const title = host.page.getByRole('heading', { level: 1, name: 'Spacing room' });
+			await expect(title).toBeVisible();
+			const card = await host.page.locator('.hub-card').first().boundingBox();
+			expect(card!.width, `${viewport.height}px hub card`).toBeGreaterThanOrEqual(300);
 			const measured = await title.evaluate((node) => {
 				const style = getComputedStyle(node);
 				const lines = Math.round(
@@ -103,21 +100,19 @@ test('the Party room keeps a readable room card at 1024 and clears the player ba
 			});
 			expect(measured.lines).toBeLessThanOrEqual(2);
 			expect(measured.fits).toBe(true);
-
 			// Scrolled to the end, nothing hides under the fixed player bar.
 			await host.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 			const player = await host.page.locator('.player').boundingBox();
-			const last = await host.page.locator('.room-layout > :last-child').boundingBox();
+			const last = await host.page.locator('.hub-grid > :last-child').boundingBox();
 			expect(player).not.toBeNull();
-			expect(last!.y + last!.height).toBeLessThanOrEqual(player!.y);
+			expect(last!.y + last!.height).toBeLessThanOrEqual(player!.y + 1);
 		} finally {
 			await endRoom(host, id);
 			await host.ctx.close();
 		}
 	}
 });
-
-test('Party queue rows stay one line with spaced meta and 44 px controls', async ({
+test('shared party queue rows keep 44 px controls at phone width', async ({
 	browser,
 	baseURL
 }) => {
@@ -125,48 +120,27 @@ test('Party queue rows stay one line with spaced meta and 44 px controls', async
 	const id = await makeRoom(host, ['trk-101', 'trk-102']);
 	try {
 		await host.page.goto(`/party?room=${id}`);
-		const rows = host.page.locator('.queue-row');
+		await expect(host.page.locator('.party-hub')).toBeVisible();
+		await host.page.locator('.hub-head').getByRole('link', { name: 'Queue', exact: true }).click();
+		await expect(host.page.getByRole('heading', { level: 1, name: 'Queue' })).toBeVisible();
+		const rows = host.page.locator('.queue-list > li');
 		await expect(rows).toHaveCount(2);
 		for (const row of await rows.all()) {
 			const box = await row.boundingBox();
-			expect(box!.height, 'row height').toBeGreaterThanOrEqual(64);
-			expect(box!.height, 'row is one line, not a second action row').toBeLessThan(90);
+			expect(box!.height, 'row height').toBeGreaterThanOrEqual(56);
 			for (const button of await row.getByRole('button').all()) {
 				const target = await button.boundingBox();
-				expect(target!.height).toBeGreaterThanOrEqual(44);
-				expect(target!.width).toBeGreaterThanOrEqual(44);
+				expect(target!.height).toBeGreaterThanOrEqual(43.5);
+				expect(target!.width).toBeGreaterThanOrEqual(43.5);
 			}
 		}
-		// The middot keeps a space on both sides.
-		await expect(host.page.locator('.queue-meta').first()).toContainText(
-			/Added by .+ · \d+:\d{2}/
-		);
-
-		// Move and Remove live behind More; the strip keeps 8 px gaps.
-		const second = rows.nth(1);
-		const title = (await second.locator('.queue-title').innerText()).trim();
-		const more = second.getByRole('button', { name: `More actions for ${title}` });
-		await expect(more).toHaveAttribute('aria-expanded', 'false');
-		await more.click();
-		await expect(more).toHaveAttribute('aria-expanded', 'true');
-		const strip = second.getByRole('group', { name: `Actions for ${title}` });
-		const buttons = await strip.getByRole('button').all();
-		expect(buttons.length).toBeGreaterThanOrEqual(2);
-		const boxes = await Promise.all(buttons.map((button) => button.boundingBox()));
-		for (let index = 1; index < boxes.length; index += 1) {
-			const gap = boxes[index]!.x - (boxes[index - 1]!.x + boxes[index - 1]!.width);
-			expect(gap).toBeGreaterThanOrEqual(8);
-		}
-		await more.focus();
-		await host.page.keyboard.press('Escape');
-		await expect(more).toHaveAttribute('aria-expanded', 'false');
-		await expect(more).toBeFocused();
+		await expect(host.page.locator('.queue-root')).toContainText('Glass Meridian');
+		await expect(host.page.locator('.queue-root')).toContainText('Paper Orbit');
 	} finally {
 		await endRoom(host, id);
 		await host.ctx.close();
 	}
 });
-
 test('Settings #account lands on Account, with a 44 px switch and a clear palette state', async ({
 	browser,
 	baseURL

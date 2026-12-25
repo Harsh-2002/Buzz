@@ -69,6 +69,7 @@ type mp3Handle struct {
 	ClaimedAtMS    int64
 	LastActiveMS   int64
 	Active         bool
+	ActiveGen      int64
 	Opened         bool
 	presence       listenerPresence
 	TargetSample   int64
@@ -105,13 +106,28 @@ func (e *Engine) NegotiateMP3(sessionID string) (string, int64, error) {
 	if len(e.mp3Handles) >= HLSMaxLeasesGlobal {
 		return "", 0, &LimitError{Reason: "global mp3 handle limit", RetryAfter: 15 * time.Second}
 	}
+	// A reconnect or transport fallback may negotiate again before the old
+	// handle has expired. Reclaim the oldest handle for this session rather
+	// than leaving the listener stuck behind a "limiting retries" error.
+	var oldest string
+	var oldestMS int64
 	handles := 0
-	for _, existing := range e.mp3Handles {
-		if existing.SessionID == sessionID {
-			handles++
+	for id, existing := range e.mp3Handles {
+		if existing.SessionID != sessionID {
+			continue
+		}
+		handles++
+		if oldest == "" || existing.LastActiveMS < oldestMS || oldestMS == 0 {
+			oldest = id
+			oldestMS = existing.LastActiveMS
+			if oldestMS == 0 {
+				oldestMS = existing.CreatedAtMS
+			}
 		}
 	}
-	if handles >= HLSMaxPerSession {
+	if handles >= HLSMaxPerSession && oldest != "" {
+		delete(e.mp3Handles, oldest)
+	} else if handles >= HLSMaxPerSession {
 		return "", 0, &LimitError{Reason: "mp3 session handle limit", RetryAfter: 15 * time.Second}
 	}
 	handle := randomID("mph")
@@ -179,12 +195,8 @@ func (e *Engine) OpenMP3(ctx context.Context, sessionID, handle string) (*MP3Pla
 		e.mp3Mu.Unlock()
 		return nil, ErrHandleForbidden
 	}
-	if h.Active {
-		e.mp3Mu.Unlock()
-		return nil, ErrHandleBusy
-	}
 	if h.ClaimedAtMS == 0 {
-		if nowMS > h.ExpiresAtMS || nowMS-h.CreatedAtMS > 30_000 {
+		if nowMS > h.ExpiresAtMS {
 			delete(e.mp3Handles, handle)
 			e.mp3Mu.Unlock()
 			return nil, ErrHandleGone
@@ -196,6 +208,11 @@ func (e *Engine) OpenMP3(ctx context.Context, sessionID, handle string) (*MP3Pla
 		e.mp3Mu.Unlock()
 		return nil, ErrHandleGone
 	}
+	// A reconnect may supersede an old response that is still unwinding after
+	// the browser aborted it. Each generation owns only its own release, so
+	// the stale handler cannot clear the new active stream.
+	h.ActiveGen++
+	gen := h.ActiveGen
 	h.Active = true
 	h.Opened = false
 	h.LastActiveMS = nowMS
@@ -203,7 +220,7 @@ func (e *Engine) OpenMP3(ctx context.Context, sessionID, handle string) (*MP3Pla
 
 	release := func() {
 		e.mp3Mu.Lock()
-		if current, ok := e.mp3Handles[handle]; ok {
+		if current, ok := e.mp3Handles[handle]; ok && current.ActiveGen == gen {
 			wasListening := current.listening()
 			current.Active = false
 			current.LastActiveMS = e.now().UTC().UnixMilli()
@@ -238,12 +255,12 @@ func (e *Engine) OpenMP3(ctx context.Context, sessionID, handle string) (*MP3Pla
 	}
 	if target >= program.EndSample {
 		release()
-		return nil, ErrHandleGone
+		return nil, ErrMP3Unavailable
 	}
 	index := findMP3Frame(program.FrameStarts, program.Frames, target)
 	if index < 0 {
 		release()
-		return nil, ErrHandleGone
+		return nil, ErrMP3Unavailable
 	}
 	first := program.FrameStarts[index]
 	priming := 0
@@ -282,12 +299,18 @@ func (e *Engine) mp3SourceAt(target int64) *program {
 	if e.previous != nil && e.previous.StartSample <= target && target < e.previous.EndSample {
 		return e.previous
 	}
-	return e.current
+	if e.current != nil && target < e.current.EndSample {
+		return e.current
+	}
+	return nil
 }
 
 // NextMP3 returns the committed rendition contiguous with the prior slot.
 // The public delay gives the station time to prepare it before listeners arrive.
 func (e *Engine) NextMP3(ctx context.Context, boundary int64) (*MP3Playback, error) {
+	// A late transition may shift the next slot to the audible edge, so the
+	// stream ends at the old boundary and the client reconnects at the new
+	// target instead of replaying the previous tail.
 	e.mu.RLock()
 	current := e.current
 	changed := e.programChanged
@@ -299,7 +322,7 @@ func (e *Engine) NextMP3(ctx context.Context, boundary int64) (*MP3Playback, err
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(4 * time.Second):
 			return nil, ErrMP3Unavailable
 		case <-changed:
 		}

@@ -339,7 +339,7 @@ test('host panel, joined list and guest room fit every width', async ({ browser,
 		try {
 			const created = await createPublicRoom(host, `Width ${width} room`);
 			await host.page.goto(`/party?room=${created.roomId}`);
-			await host.page.getByRole('button', { name: 'Invite', exact: true }).click();
+			await expect(host.page.locator('.party-hub')).toBeVisible();
 			await expect(host.page.locator('[data-guest-panel]')).toBeVisible();
 			await expect(host.page.locator('[data-joined-list]')).toBeVisible();
 			await expectNoOverflow(host.page, `${width}px host`);

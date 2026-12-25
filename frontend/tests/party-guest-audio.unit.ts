@@ -71,6 +71,7 @@ function snapshot(
 	return {
 		source: 'queue',
 		radioListeningAllowed: false,
+		permissions: { add: true, controlPlayback: true },
 		id: roomId,
 		name: 'Listening room',
 		visibility: 'public',
@@ -80,7 +81,7 @@ function snapshot(
 			{ id: 'mem_h', name: 'Alex', kind: 'member', host: true, online: true },
 			{ id: 'mem_g', name: 'Sam', kind: 'guest', host: false, online: true }
 		],
-		limits: { members: 8, guests: 6, entries: 50 },
+		limits: { members: 8, guests: 6, entries: 500 },
 		entries: [
 			{ id: 'a', title: 'Song A', artist: 'Artist A', durationMs: 214000 },
 			{ id: 'b', title: 'Song B', artist: 'Artist B', durationMs: 180000 }

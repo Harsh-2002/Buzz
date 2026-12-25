@@ -12,6 +12,7 @@
 	import { loadCached } from '#lib/cache/catalog.ts';
 	import { formatDuration } from '#lib/format.ts';
 	import { network } from '#lib/state/network.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { stationAvailability } from '#lib/state/station-availability.svelte.ts';
@@ -26,14 +27,27 @@
 			? home.value.shelves.filter((shelf) => !hidden.includes(shelf.id))
 			: []
 	);
-	let current = $derived(session.signedIn ? player.current : null);
+	let partyQueue = $derived(partySession.room?.source === 'queue');
+	let current = $derived(
+		partyQueue ? partySession.currentItem : session.signedIn ? player.current : null
+	);
 	let saved = $derived(home.state === 'ok' ? home.value.continue : null);
 	let fallbackHref = $derived(
 		home.state === 'ok' ? safeInternalHref(home.value.fallback.href) : null
 	);
-	let continueItem = $derived(current ?? saved);
-	let position = $derived(current ? player.positionMs : (saved?.positionMs ?? 0));
-	let duration = $derived(current ? player.durationMs : (saved?.durationMs ?? 0));
+	// A party with an empty queue owns playback: the personal Continue card
+	// must not offer to start old local music underneath the room.
+	let continueItem = $derived(partyQueue ? current : (current ?? saved));
+	let position = $derived(
+		partyQueue ? partySession.positionMs : current ? player.positionMs : (saved?.positionMs ?? 0)
+	);
+	let duration = $derived(
+		partyQueue ? partySession.durationMs : current ? player.durationMs : (saved?.durationMs ?? 0)
+	);
+	let heroPlaying = $derived(partyQueue ? partySession.playing : player.playing);
+	let heroBuffering = $derived(
+		partyQueue ? partySession.audioState === 'loading' : player.buffering
+	);
 	let resumeButtonSize = $derived(`Resume · ${formatDuration(Math.max(position, duration))}`);
 	let progress = $derived(duration > 0 ? Math.min(1, position / duration) : 0);
 	let needsConnection = $derived(!current && (!network.online || session.offline));
@@ -71,6 +85,10 @@
 	});
 
 	function toggleContinue(): void {
+		if (partySession.room) {
+			partySession.toggleForListener();
+			return;
+		}
 		if (current) void player.toggle();
 		else if (saved && !needsConnection) void player.resumeContinue(saved);
 	}
@@ -102,7 +120,7 @@
 	}
 
 	async function playItem(shelf: HomeShelf, item: HomeItem): Promise<void> {
-		if (item.type !== 'track' || player.leased) return;
+		if (item.type !== 'track' || player.lockedByParty) return;
 		const intent = ++playIntent;
 		pendingTrack = null;
 		trackFeedback = null;
@@ -186,8 +204,8 @@
 				<button
 					class="hero-cover"
 					type="button"
-					aria-label={current && player.playing ? 'Pause' : `Resume ${continueItem.title}`}
-					aria-busy={current ? player.buffering : undefined}
+					aria-label={current && heroPlaying ? 'Pause' : `Resume ${continueItem.title}`}
+					aria-busy={current ? heroBuffering : undefined}
 					disabled={needsConnection}
 					title={needsConnection ? 'Connect to play' : undefined}
 					onclick={toggleContinue}
@@ -217,10 +235,10 @@
 						data-size={resumeButtonSize}
 						disabled={needsConnection}
 						title={needsConnection ? 'Connect to play' : undefined}
-						aria-busy={current ? player.buffering : undefined}
+						aria-busy={current ? heroBuffering : undefined}
 						onclick={toggleContinue}
 					>
-						<span>{current && player.playing ? 'Pause' : 'Resume'} · {formatDuration(position)}</span>
+						<span>{current && heroPlaying ? 'Pause' : 'Resume'} · {formatDuration(position)}</span>
 					</button>
 					{@render libraryActions()}
 				</div>

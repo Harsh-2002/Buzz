@@ -5,7 +5,7 @@ import { stateFor, trackDto, trackVisible } from './model.mjs';
 const ROOM_TTL_MS = 4 * 60 * 60 * 1000;
 const MAX_ROOMS = 16;
 const MAX_MEMBERS = 8;
-const MAX_ENTRIES = 50;
+const MAX_ENTRIES = 500;
 const MAX_NAME = 40;
 const DEFAULT_NAME = 'Party room';
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -71,6 +71,11 @@ const GUEST_SEARCH_ROOM_MINUTE = 120;
 const GUEST_WRITE_SESSION_MINUTE = 60;
 const UNKNOWN_DURATION_MS = 30 * 60 * 1000;
 const FORMAT_OR_CONTROL = /[\p{Cc}\p{Cf}]/u;
+const MAX_POSITION_MS = 922337203685477;
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const CONTEXT_KINDS = new Set([
+	'album', 'playlist', 'search', 'shelf', 'songs', 'liked', 'artist', 'genre', 'download', 'similar', 'queue'
+]);
 
 // Guest display names mirror backend/internal/api/party_guest_names.go: NFC,
 // collapsed whitespace, 1-24 characters; no control or format characters, angle
@@ -194,6 +199,100 @@ function cleanName(value) {
 	const name = value.normalize('NFC').trim();
 	if (!name || Array.from(name).length > MAX_NAME || CONTROL_CHARS.test(name)) return null;
 	return name;
+}
+
+function cleanContextText(value) {
+	if (typeof value !== 'string') return '';
+	let out = '';
+	let count = 0;
+	for (const char of value.trim()) {
+		if (count >= 200) break;
+		if (FORMAT_OR_CONTROL.test(char)) continue;
+		out += char;
+		count += 1;
+	}
+	return out.trim();
+}
+
+function cleanContextHref(value) {
+	if (typeof value !== 'string') return '';
+	const href = value.trim();
+	if (!href || Array.from(href).length > 200) return '';
+	if (!href.startsWith('/') || href.startsWith('//') || href.includes('\\')) return '';
+	for (const char of href) {
+		if (FORMAT_OR_CONTROL.test(char) || /\s/u.test(char)) return '';
+	}
+	return href;
+}
+
+function sanitizePartyContext(value) {
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+	const kind = cleanContextText(value.kind);
+	if (!CONTEXT_KINDS.has(kind)) return null;
+	let id = typeof value.id === 'string' ? value.id.trim() : '';
+	if (!ID_PATTERN.test(id)) id = '';
+	return {
+		kind,
+		id,
+		title: cleanContextText(value.title),
+		href: cleanContextHref(value.href)
+	};
+}
+
+function readPartyContext(body, fail) {
+	if (body.context === undefined) return { present: false, value: null };
+	if (body.context === null) return { present: true, value: null };
+	if (typeof body.context !== 'object' || Array.isArray(body.context)) {
+		fail(400, 'invalid_request', 'Check the play context.', { field: 'context' });
+	}
+	for (const key of ['kind', 'id', 'title', 'href']) {
+		if (body.context[key] !== undefined && typeof body.context[key] !== 'string') {
+			fail(400, 'invalid_request', 'Check the play context.', { field: 'context' });
+		}
+	}
+	return { present: true, value: sanitizePartyContext(body.context) };
+}
+
+function readTrackIdList(raw, fail) {
+	if (!Array.isArray(raw) || !raw.every((id) => typeof id === 'string')) {
+		fail(400, 'invalid_request', 'Check the request.', { field: 'trackIds' });
+	}
+	if (raw.length > MAX_ENTRIES) {
+		fail(400, 'invalid_request', 'A party queue holds at most 500 songs.', { field: 'trackIds' });
+	}
+	for (const id of raw) {
+		if (!ID_PATTERN.test(id)) fail(400, 'invalid_id', 'Invalid track.', { field: 'trackIds' });
+	}
+	return raw;
+}
+
+function resolveQueueAnchor(trackIds, currentIndex, positionMs, playing, fail) {
+	if (positionMs !== undefined) {
+		if (!Number.isSafeInteger(positionMs) || positionMs < 0 || positionMs > MAX_POSITION_MS) {
+			fail(400, 'invalid_range', 'Invalid playback anchor.', { field: 'positionMs' });
+		}
+	}
+	const position = positionMs ?? 0;
+	if (playing !== undefined && typeof playing !== 'boolean') {
+		fail(400, 'invalid_request', 'Check the playback anchor.', { field: 'playing' });
+	}
+	const play = playing === true;
+	let current = null;
+	if (currentIndex === null) {
+		current = null;
+	} else if (currentIndex === undefined) {
+		current = trackIds.length > 0 ? 0 : null;
+	} else {
+		if (!Number.isSafeInteger(currentIndex) || currentIndex < 0 || currentIndex >= trackIds.length) {
+			fail(400, 'invalid_range', 'Invalid playback anchor.', { field: 'currentIndex' });
+		}
+		current = currentIndex;
+	}
+	if (current === null) {
+		if (play) fail(400, 'invalid_request', 'Playback needs a current song.', { field: 'playing' });
+		if (position !== 0) fail(400, 'invalid_request', 'Playback without a current song must be at 0.', { field: 'positionMs' });
+	}
+	return { currentIndex: current, positionMs: position, playing: play };
 }
 
 // An IPv6 address is reduced to its /64, an IPv4-mapped address to its IPv4.
@@ -671,7 +770,12 @@ export function createPartyFixture(model, {
 				kind: item.guest ? 'guest' : 'member'
 			})),
 			...(room.public && isHost(room, member) ? { guest: guestMeta(room) } : {}),
-			settings: { membersCanAdd: room.membersCanAdd, guestAudio: Boolean(room.guestAudioEnabled) },
+			settings: {
+				membersCanAdd: room.membersCanAdd,
+				membersCanControl: room.membersCanControl,
+				guestAudio: Boolean(room.guestAudioEnabled)
+			},
+			context: room.context ? { ...room.context } : null,
 			limits: { members: MAX_MEMBERS, entries: MAX_ENTRIES },
 			entries: room.entries.map((entry) => {
 				const track = trackFor(state, entry.trackId);
@@ -683,6 +787,33 @@ export function createPartyFixture(model, {
 				};
 			}),
 			playback: { ...room.playback, serverTime: new Date().toISOString() }
+		};
+	}
+
+	function makePartyEntry(room, member, trackId) {
+		const state = stateFor(model, member.userId);
+		const track = trackFor(state, trackId);
+		if (!track) fail(404, 'not_found', 'Track not found.');
+		const dto = trackDto(partyModel, state, track);
+		return {
+			id: opaqueId(),
+			trackId: track.id,
+			addedById: member.id,
+			addedByName: member.name,
+			title: cleanDisplay(dto.title) || 'Untitled',
+			artist: cleanDisplay(dto.artist?.name) || null,
+			durationMs: Math.max(0, dto.durationMs)
+		};
+	}
+
+	function requestedAudioFormats(value) {
+		if (value === undefined || value === null) return { tokens: null, explicit: false };
+		if (!Array.isArray(value) || !value.every((token) => typeof token === 'string')) {
+			fail(400, 'invalid_request', 'Check the playback formats.');
+		}
+		return {
+			tokens: new Set(value.map((token) => token.trim().toLowerCase()).filter(Boolean)),
+			explicit: true
 		};
 	}
 
@@ -904,23 +1035,6 @@ export function createPartyFixture(model, {
 		if (body.revision !== room.revision) fail(409, 'conflict', 'The room changed. Refresh and try again.');
 	}
 
-	// Two copies of one track at or after the current entry. Adds prevent
-	// this, but a reorder or a playback pick could move a played copy back
-	// into the waiting region, so those writes check it too.
-	function waitingDuplicate(entries, currentId) {
-		let start = 0;
-		if (currentId) {
-			const index = entries.findIndex((entry) => entry.id === currentId);
-			if (index >= 0) start = index;
-		}
-		const seen = new Set();
-		for (const entry of entries.slice(start)) {
-			if (seen.has(entry.trackId)) return true;
-			seen.add(entry.trackId);
-		}
-		return false;
-	}
-
 	function playbackValid(body, entries) {
 		const { entryId, playing, positionMs } = body ?? {};
 		if (typeof playing !== 'boolean' || !Number.isSafeInteger(positionMs) || positionMs < 0) return false;
@@ -1085,6 +1199,7 @@ export function createPartyFixture(model, {
 				online: memberOnline(room, item)
 			})),
 			limits: { members: MAX_MEMBERS, guests: room.guestMax, entries: MAX_ENTRIES },
+			permissions: { add: room.membersCanAdd, controlPlayback: room.membersCanControl },
 			entries: room.entries.map((entry) => ({
 				id: entry.id,
 				title: entry.title ?? 'Untitled',
@@ -1748,6 +1863,9 @@ export function createPartyFixture(model, {
 		}
 		guestWriteAllowed(found);
 		if (body.revision !== room.revision) fail(409, 'conflict', 'The room changed. Refresh and try again.');
+		if (!room.membersCanControl) {
+			fail(403, 'forbidden', 'The host has turned off member playback control.');
+		}
 		if (room.source !== 'queue') fail(409, 'conflict', 'The room changed. Refresh and try again.');
 		if (typeof body.entryId === 'string' && typeof body.playing === 'boolean' &&
 			Number.isSafeInteger(body.positionMs) && body.positionMs >= 0 &&
@@ -1772,14 +1890,8 @@ export function createPartyFixture(model, {
 		}
 		if (ended) {
 			if (room.playback.entryId !== entryId) fail(409, 'conflict', 'The room changed. Refresh and try again.');
-			const at = room.entries.findIndex((item) => item.id === entryId);
-			const next = room.entries[at + 1];
-			if (next && waitingDuplicate(room.entries, next.id)) fail(409, 'conflict', 'The room changed. Refresh and try again.');
 			applyAdvance(room);
 		} else {
-			if (entryId !== null && waitingDuplicate(room.entries, entryId)) {
-				fail(409, 'conflict', 'The room changed. Refresh and try again.');
-			}
 			room.playback = {
 				entryId,
 				playing,
@@ -2016,6 +2128,31 @@ export function createPartyFixture(model, {
 				fail(400, 'invalid_request', 'Use a room name between 1 and 40 characters.');
 			}
 			const mode = validCreateVisibility(body);
+			let source = 'queue';
+			if (body.source !== undefined) {
+				if (body.source !== 'queue' && body.source !== 'radio') {
+					fail(400, 'invalid_request', 'Choose Queue or Live Radio.', { field: 'source' });
+				}
+				source = body.source;
+			}
+			if (source === 'radio' && !radioEnabled) {
+				fail(503, 'unavailable', 'Live Radio is unavailable.');
+			}
+			let seed = null;
+			if (body.queue !== undefined && body.queue !== null) {
+				if (typeof body.queue !== 'object' || Array.isArray(body.queue)) {
+					fail(400, 'invalid_request', 'Check the request.', { field: 'queue' });
+				}
+				const queueBody = body.queue;
+				const trackIds = readTrackIdList(queueBody.trackIds, fail);
+				const anchor = resolveQueueAnchor(trackIds, queueBody.currentIndex, queueBody.positionMs, queueBody.playing, fail);
+				const contextField = readPartyContext({ context: queueBody.context }, fail);
+				const hostState = stateFor(model, session.userId);
+				for (const id of trackIds) {
+					if (!trackFor(hostState, id)) fail(404, 'not_found', 'Track not found.');
+				}
+				seed = { trackIds, context: contextField.value, ...anchor };
+			}
 			if (rooms.size >= maxRooms) fail(503, 'unavailable', 'No room is available right now.');
 			if (mode.public && publicRoomCount() >= maxPublicRooms) {
 				fail(503, 'unavailable', 'No room is available right now.');
@@ -2044,7 +2181,9 @@ export function createPartyFixture(model, {
 				presence: 0,
 				closed: false,
 				membersCanAdd: true,
-				source: 'queue',
+				membersCanControl: true,
+				source,
+				context: seed ? seed.context : null,
 				entries: [],
 				listeners: new Set(),
 				public: false,
@@ -2061,7 +2200,23 @@ export function createPartyFixture(model, {
 				}
 			};
 			member.joinedId = seatMemberRecord(room, session.userId, member.name).id;
+			if (seed) {
+				for (const id of seed.trackIds) {
+					room.entries.push(makePartyEntry(room, member, id));
+				}
+				if (seed.currentIndex !== null && room.entries.length > 0) {
+					const entry = room.entries[seed.currentIndex];
+					const playing = seed.playing && source === 'queue';
+					room.playback = {
+						entryId: entry.id,
+						playing,
+						positionMs: Math.min(seed.positionMs, entry.durationMs),
+						anchoredAt: now
+					};
+				}
+			}
 			rooms.set(room.id, room);
+			armAdvance(room);
 			if (!mode.public) {
 				writeJson(res, 201, { room: snapshot(room, member), invite });
 				return;
@@ -2148,6 +2303,9 @@ export function createPartyFixture(model, {
 			// and formats below, exactly as a queue add is.
 			const body = await readJson(req);
 			requireRevision(room, body);
+			if (!isHost(room, member) && !room.membersCanControl) {
+				fail(403, 'forbidden', 'The host has turned off member playback control.');
+			}
 			if (room.source !== 'queue') fail(409, 'conflict', 'The room changed. Refresh and try again.');
 			const ended = body.ended === true;
 			if (ended && body.entryId === null) {
@@ -2178,20 +2336,107 @@ export function createPartyFixture(model, {
 				// A listener's end-of-stream hint, accepted from any seat as
 				// a correction: it must name the current entry.
 				if (room.playback.entryId !== entryId) fail(409, 'conflict', 'The room changed. Refresh and try again.');
-				const at = room.entries.findIndex((item) => item.id === entryId);
-				const next = room.entries[at + 1];
-				if (next && waitingDuplicate(room.entries, next.id)) fail(409, 'conflict', 'The room changed. Refresh and try again.');
 				applyAdvance(room);
 			} else {
-				if (entryId !== null && waitingDuplicate(room.entries, entryId)) {
-					fail(409, 'conflict', 'The room changed. Refresh and try again.');
-				}
 				room.playback = {
 					entryId,
 					playing,
 					positionMs: Math.min(positionMs, track?.durationMs ?? 0),
 					anchoredAt: new Date().toISOString()
 				};
+			}
+			publish(room);
+			writeJson(res, 200, snapshot(room, member));
+			return;
+		}
+		if (rest === '/queue/batch') {
+			ensureMethod(req, ['POST']);
+			requireCsrf(req, session);
+			const body = await readJson(req);
+			if (!Number.isSafeInteger(body.revision)) fail(400, 'invalid_request', 'A room revision is required.');
+			if (body.mode !== 'replace' && body.mode !== 'append' && body.mode !== 'next') {
+				fail(400, 'invalid_request', 'Choose a queue change.', { field: 'mode' });
+			}
+			const trackIds = readTrackIdList(body.trackIds, fail);
+			if (body.mode !== 'replace' && trackIds.length === 0) {
+				fail(400, 'invalid_request', 'Choose songs to add.', { field: 'trackIds' });
+			}
+			let wantsQueueSource = false;
+			if (body.source !== undefined) {
+				if (body.source !== 'queue') fail(400, 'invalid_request', 'Choose Queue.', { field: 'source' });
+				wantsQueueSource = true;
+			}
+			const contextField = readPartyContext(body, fail);
+			let anchor = null;
+			if (body.mode === 'replace') {
+				anchor = resolveQueueAnchor(trackIds, body.currentIndex, body.positionMs, body.playing, fail);
+			} else {
+				if (body.positionMs !== undefined &&
+					(!Number.isSafeInteger(body.positionMs) || body.positionMs < 0 || body.positionMs > MAX_POSITION_MS)) {
+					fail(400, 'invalid_range', 'Invalid playback anchor.', { field: 'positionMs' });
+				}
+				if (body.currentIndex !== undefined && body.currentIndex !== null && !Number.isSafeInteger(body.currentIndex)) {
+					fail(400, 'invalid_range', 'Invalid playback anchor.', { field: 'currentIndex' });
+				}
+				if (body.playing !== undefined && typeof body.playing !== 'boolean') {
+					fail(400, 'invalid_request', 'Check the playback anchor.', { field: 'playing' });
+				}
+			}
+			if (body.revision !== room.revision) fail(409, 'conflict', 'The room changed. Refresh and try again.');
+			const host = isHost(room, member);
+			if (room.source !== 'queue') {
+				if (!(host && body.mode === 'replace' && wantsQueueSource)) {
+					fail(409, 'conflict', 'The room changed. Refresh and try again.');
+				}
+			} else if (wantsQueueSource && !host) {
+				fail(403, 'forbidden', 'Only the host can change the source.');
+			}
+			if (!host) {
+				if (body.mode === 'replace') {
+					if (!room.membersCanAdd || !room.membersCanControl) {
+						fail(403, 'forbidden', 'The host has turned off changes to the queue.');
+					}
+				} else if (!room.membersCanAdd) {
+					fail(403, 'forbidden', 'The host has turned off member queue changes.');
+				}
+			}
+			if (body.mode !== 'replace' && room.entries.length + trackIds.length > MAX_ENTRIES) {
+				fail(409, 'conflict', 'The party queue is full.');
+			}
+			const state = stateFor(model, member.userId);
+			for (const id of trackIds) {
+				if (!trackFor(state, id)) fail(404, 'not_found', 'Track not found.');
+			}
+			if (body.mode === 'replace' && anchor.currentIndex !== null) {
+				const selected = trackFor(state, trackIds[anchor.currentIndex]);
+				audioPlan(selected, requestedAudioFormats(body.audioFormats), 0);
+			}
+			const now = new Date().toISOString();
+			if (wantsQueueSource && host && room.source === 'radio') setSource(room, 'queue');
+			if (body.mode === 'replace') {
+				const entries = trackIds.map((id) => makePartyEntry(room, member, id));
+				room.entries = entries;
+				room.context = entries.length > 0 && contextField.present ? contextField.value : null;
+				if (anchor.currentIndex !== null) {
+					const selected = entries[anchor.currentIndex];
+					room.playback = {
+						entryId: selected.id,
+						playing: anchor.playing,
+						positionMs: Math.min(anchor.positionMs, selected.durationMs),
+						anchoredAt: now
+					};
+				} else {
+					room.playback = { entryId: null, playing: false, positionMs: 0, anchoredAt: now };
+				}
+			} else {
+				const entries = trackIds.map((id) => makePartyEntry(room, member, id));
+				if (body.mode === 'append') {
+					room.entries.push(...entries);
+				} else {
+					const current = room.entries.findIndex((entry) => entry.id === room.playback.entryId);
+					room.entries.splice(current >= 0 ? current + 1 : 0, 0, ...entries);
+				}
+				if (contextField.present) room.context = contextField.value;
 			}
 			publish(room);
 			writeJson(res, 200, snapshot(room, member));
@@ -2241,7 +2486,7 @@ export function createPartyFixture(model, {
 			if (!isHost(room, member)) fail(403, 'forbidden', 'Only the host can change the room.');
 			const body = await readJson(req);
 			const hasOther = body.name !== undefined || body.membersCanAdd !== undefined ||
-				body.guestAudio !== undefined || body.source !== undefined;
+				body.membersCanControl !== undefined || body.guestAudio !== undefined || body.source !== undefined;
 			if ((body.visibility === undefined && !hasOther) || (hasOther && !Number.isSafeInteger(body.revision)) ||
 				(body.visibility === undefined && (body.guestAcknowledgement !== undefined || body.guestLinkMinutes !== undefined))) {
 				fail(400, 'invalid_request', 'Choose a setting to change.');
@@ -2258,6 +2503,9 @@ export function createPartyFixture(model, {
 			}
 			if (body.membersCanAdd !== undefined && typeof body.membersCanAdd !== 'boolean') {
 				fail(400, 'invalid_request', 'Choose who can add songs.');
+			}
+			if (body.membersCanControl !== undefined && typeof body.membersCanControl !== 'boolean') {
+				fail(400, 'invalid_request', 'Choose who can control playback.');
 			}
 			if (body.guestAudio !== undefined && typeof body.guestAudio !== 'boolean') {
 				fail(400, 'invalid_request', 'Choose whether guests can listen on their phones.', { field: 'guestAudio' });
@@ -2305,6 +2553,7 @@ export function createPartyFixture(model, {
 				room.autoName = false;
 			}
 			if (body.membersCanAdd !== undefined) room.membersCanAdd = body.membersCanAdd;
+			if (body.membersCanControl !== undefined) room.membersCanControl = body.membersCanControl;
 			if (body.source !== undefined) setSource(room, body.source);
 			let link = null;
 			if (goingPublic) link = makePublic(room, minutes, req);
@@ -2405,9 +2654,6 @@ export function createPartyFixture(model, {
 				const moved = [...room.entries];
 				moved.splice(index, 1);
 				moved.splice(body.index, 0, entry);
-				if (room.playback.entryId && waitingDuplicate(moved, room.playback.entryId)) {
-					fail(409, 'conflict', 'The room changed. Refresh and try again.');
-				}
 				room.entries = moved;
 			} else {
 				const current = room.playback.entryId === entry.id;

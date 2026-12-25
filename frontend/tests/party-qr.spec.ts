@@ -52,15 +52,15 @@ async function openSession(
 	return { ctx, page: await ctx.newPage(), origin, csrf: state.csrfToken };
 }
 
-/** Start a party the way a person does: the Invite sheet opens by itself
- * holding the new party link, which is what carries a QR toggle. */
+/** Start a party the way a person does: the hub holds the new party link,
+ * which is what carries a QR toggle. */
 async function createParty(session: Session, name: string): Promise<string> {
 	await session.page.goto('/party');
 	await expect(session.page.getByRole('heading', { level: 1, name: 'Party' })).toBeVisible();
 	await session.page.getByLabel('Party name').fill(name);
 	await session.page.getByRole('button', { name: 'Start a party', exact: true }).click();
 	await expect(session.page.getByRole('heading', { level: 1, name })).toBeVisible();
-	await expect(session.page.getByRole('dialog').getByRole('heading', { name: 'Invite' })).toBeVisible();
+	await expect(session.page.locator('.party-hub')).toBeVisible();
 	const roomId = new URL(session.page.url()).searchParams.get('room') ?? '';
 	expect(roomId, 'room id in the address').not.toBe('');
 	return roomId;
@@ -92,7 +92,7 @@ test('the party link QR shows and hides inline, encoded locally with no external
 	});
 	try {
 		roomId = await createParty(host, 'QR room');
-		const sheet = host.page.getByRole('dialog');
+		const sheet = host.page.locator('.party-link-block');
 		await expect(sheet.getByRole('img', { name: 'QR code to join this party' })).toHaveCount(0);
 
 		await sheet.getByRole('button', { name: 'Show QR code' }).click();
@@ -169,7 +169,7 @@ test('the QR tile stays dark-on-light in Day and Night and fits 320px at 200% te
 		let roomId = '';
 		try {
 			roomId = await createParty(host, `QR ${scheme} room`);
-			const sheet = host.page.getByRole('dialog');
+			const sheet = host.page.locator('.party-link-block');
 			await sheet.getByRole('button', { name: 'Show QR code' }).click();
 			const qr = sheet.locator('#party-room-qr svg[data-qr-code]');
 			await expect(qr).toBeVisible();
@@ -213,13 +213,12 @@ test('a Show QR code button on its own row lines its label up with the text abov
 	let roomId = '';
 	try {
 		roomId = await createParty(host, 'QR align room');
-		const sheet = host.page.getByRole('dialog');
-		const toggle = sheet.getByRole('button', { name: 'Show QR code' });
+		const toggle = host.page.locator('.party-link-block').getByRole('button', { name: 'Show QR code' });
 		const metrics = await toggle.evaluate((button) => {
 			const range = document.createRange();
 			range.selectNodeContents(button);
 			const label = range.getBoundingClientRect();
-			const root = button.closest('dialog, [role="dialog"]') ?? document.body;
+			const root = button.closest('.party-link-block') ?? document.body;
 			const heading = [...root.querySelectorAll<HTMLElement>('h1,h2,h3,h4')].find(
 				(node) => node.textContent?.trim() === 'Party link'
 			);

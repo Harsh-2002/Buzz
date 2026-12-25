@@ -66,10 +66,9 @@
 
 	function shuffleAll(): void {
 		if (liked.state !== 'ok' || visibleItems.length === 0) return;
-		// Shuffle first: the player shuffles the upcoming slice and remembers the
-		// original order so turning shuffle off restores it.
-		player.setShuffle(true);
-		void player.playFromTracks(visibleItems, 0, 'queue', 0, LIKED_PLAY_CONTEXT);
+		// The player shuffles the upcoming slice and remembers the original order
+		// so turning shuffle off restores it.
+		void player.playFromTracks(visibleItems, 0, 'queue', 0, LIKED_PLAY_CONTEXT, true);
 	}
 </script>
 

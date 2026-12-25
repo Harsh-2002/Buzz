@@ -6,6 +6,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import { formatDuration } from '#lib/format.ts';
 	import { network } from '#lib/state/network.svelte.ts';
+	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player, type QueueItem } from '#lib/state/player.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { onDestroy, untrack } from 'svelte';
@@ -150,11 +151,11 @@
 	}
 
 	function playAll(): void {
-		if (items.length === 0 || player.leased) return;
+		if (items.length === 0 || player.lockedByParty || partySession.room) return;
 		const tracks = items.map((entry) => entry.track).filter((track): track is Track => Boolean(track));
 		if (tracks.length === 0) return;
 		const context = { kind: 'similar' as const, title: contextTitle };
-		if (player.current && player.current.id === seed?.id) {
+		if (player.current && player.current.id === seed?.id && player.leaseMode === null) {
 			void player.replaceUpcoming(tracks, context);
 			onAnnounce(`Playing ${tracks.length} related tracks next.`);
 			return;
@@ -163,7 +164,7 @@
 	}
 
 	function playTrack(entry: RecommendationItem & { track: Track }): void {
-		if (player.leased) return;
+		if (player.lockedByParty || partySession.room) return;
 		// Play the full related list from the tapped row, as Play all queues
 		// it, instead of truncating the queue to the tapped track alone.
 		const tracks = items
@@ -178,7 +179,7 @@
 	}
 
 	function addToQueue(entry: RecommendationItem & { track: Track }): void {
-		if (player.leased) return;
+		if (!player.canAddToQueue) return;
 		void player.addToQueue(entry.track);
 		onAnnounce(`Added ${entry.track.title} to the queue.`);
 	}
@@ -199,7 +200,7 @@
 			<button
 				class="button button--quiet play-all"
 				type="button"
-				disabled={player.leased}
+				disabled={player.lockedByParty || Boolean(partySession.room)}
 				onclick={playAll}
 			>
 				<Icon name="play" size={18} filled /> Play all
@@ -242,7 +243,7 @@
 				<button
 					class="state-action"
 					type="button"
-					disabled={player.leased}
+					disabled={player.lockedByParty || Boolean(partySession.room)}
 					onclick={() => {
 						const current = player.current;
 						if (current) void player.playSimilar(current);
@@ -267,7 +268,7 @@
 							<button
 								class="related-row"
 								type="button"
-								disabled={player.leased}
+								disabled={player.lockedByParty || Boolean(partySession.room)}
 								aria-label={`Play ${track.title}${track.artist ? ` by ${track.artist.name}` : ''}`}
 								onclick={() => playTrack({ ...entry, track })}
 							>
@@ -293,7 +294,8 @@
 							<button
 								class="add"
 								type="button"
-								disabled={player.leased}
+								disabled={!player.canAddToQueue}
+								title={!player.canAddToQueue ? 'Queue is paused while Radio or a party is playing.' : undefined}
 								aria-label={`Add ${track.title} to queue`}
 								onclick={() => addToQueue({ ...entry, track })}
 							>

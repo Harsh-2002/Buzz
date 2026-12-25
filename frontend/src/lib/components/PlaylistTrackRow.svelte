@@ -4,6 +4,7 @@
 	import Artwork from './Artwork.svelte';
 	import HeartButton from './HeartButton.svelte';
 	import TrackActions, { type PlaylistTrackMenu } from './TrackActions.svelte';
+	import { player } from '#lib/state/player.svelte.ts';
 
 	interface Props {
 		entry: PlaylistEntry;
@@ -69,7 +70,11 @@
 		class="row-hit"
 		type="button"
 		aria-label={current && playing ? `Pause ${entry.title}` : `Play ${entry.title}`}
-		onclick={onplay}
+		disabled={player.lockedByParty}
+		title={player.lockedByParty ? 'Only the host controls playback.' : undefined}
+		onclick={() => {
+			if (!player.lockedByParty) onplay();
+		}}
 	></button>
 	<span class="art">
 		<Artwork

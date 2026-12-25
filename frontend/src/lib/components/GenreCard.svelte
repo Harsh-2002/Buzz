@@ -40,7 +40,7 @@
 			type="button"
 			aria-label={`Play ${genre.name}`}
 			aria-busy={busy}
-			disabled={player.leased}
+			disabled={player.lockedByParty}
 			onclick={() => void play()}
 		>
 			<span class="badge" aria-hidden="true"><Icon name="play" size={16} filled /></span>

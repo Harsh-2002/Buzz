@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Harsh-2002/Buzz/backend/internal/catalog"
 	"github.com/Harsh-2002/Buzz/backend/internal/store"
@@ -841,22 +843,48 @@ func sanitizeQueueIn(in []deviceQueueEntryIn, nextSeq int64) ([]deviceQueueEntry
 	return out, true
 }
 
+var playContextKinds = map[string]bool{
+	"album": true, "playlist": true, "search": true, "shelf": true, "songs": true,
+	"liked": true, "artist": true, "genre": true, "download": true, "similar": true, "queue": true,
+}
+
+func cleanPlayContextHref(raw string) string {
+	href := strings.TrimSpace(raw)
+	if href == "" || len([]rune(href)) > deviceComponentMax {
+		return ""
+	}
+	if !strings.HasPrefix(href, "/") || strings.HasPrefix(href, "//") || strings.Contains(href, "\\") {
+		return ""
+	}
+	for _, char := range href {
+		if !partyNameRuneAllowed(char) || unicode.IsSpace(char) {
+			return ""
+		}
+	}
+	parsed, err := url.Parse(href)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.Scheme != "" {
+		return ""
+	}
+	return href
+}
+
+// sanitizeDeviceContext is the single play-context sanitizer for Devices and
+// Party: an allowlisted kind, a bounded opaque id, a bounded display title, and
+// a root-relative app href only.
 func sanitizeDeviceContext(in *deviceContext) *deviceContext {
 	if in == nil {
 		return nil
 	}
-	out := &deviceContext{
-		Kind: cleanDeviceComponent(in.Kind), ID: strings.TrimSpace(in.ID),
-		Title: cleanDeviceComponent(in.Title), Href: strings.TrimSpace(in.Href),
-	}
-	if out.Kind == "" && out.ID == "" {
+	kind := cleanDeviceComponent(in.Kind)
+	if !playContextKinds[kind] {
 		return nil
 	}
-	if out.ID != "" && !deviceIDRe.MatchString(out.ID) {
-		out.ID = ""
+	out := &deviceContext{
+		Kind: kind, ID: strings.TrimSpace(in.ID),
+		Title: cleanDeviceComponent(in.Title), Href: cleanPlayContextHref(in.Href),
 	}
-	if len([]rune(out.Href)) > deviceComponentMax {
-		out.Href = ""
+	if len([]rune(out.ID)) > 128 || (out.ID != "" && !deviceIDRe.MatchString(out.ID)) {
+		out.ID = ""
 	}
 	return out
 }

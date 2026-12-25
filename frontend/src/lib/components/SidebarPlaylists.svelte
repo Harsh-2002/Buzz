@@ -51,7 +51,7 @@
 
 	/** Play the row's playlist without opening it. */
 	async function playRow(item: PlaylistSummary): Promise<void> {
-		if (playingId || player.leased) return;
+		if (playingId || player.lockedByParty) return;
 		playingId = item.id;
 		try {
 			await playPlaylistById(item.id, item.name);
@@ -127,7 +127,7 @@
 								type="button"
 								aria-label={`Play ${item.name}`}
 								aria-busy={playingId === item.id}
-								disabled={player.leased}
+								disabled={player.lockedByParty}
 								onclick={() => void playRow(item)}
 							>
 								<Icon name="play" size={18} />

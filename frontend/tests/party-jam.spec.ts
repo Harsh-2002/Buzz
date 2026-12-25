@@ -201,15 +201,19 @@ test('a non-host member pauses the room and picks a song', async ({ browser, bas
 
 		await member.page.goto(`/party?room=${created.roomId}#${created.invite}`);
 		await member.page.getByRole('button', { name: 'Join this party' }).click();
-		await expect(member.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
+		// Joining lands in the normal shared player.
+		await member.page.waitForURL('**/now-playing');
+		await expect(member.page.locator('.title-frame h2')).toHaveText('Glass Meridian');
 
 		// Playback is not host-only: any member can pause the room.
-		await member.page.getByRole('button', { name: 'Pause party' }).click();
+		await member.page.locator('.player .play').click();
 		await expect.poll(async () => (await room(host, created.roomId)).playback.playing).toBe(false);
 
-		// …and pick the next song straight from the queue.
-		await member.page.getByRole('button', { name: 'Select Paper Orbit' }).click();
-		await expect(member.page.locator('.current .track-title')).toHaveText('Paper Orbit');
+		// …and pick the next song straight from the shared queue.
+		await member.page.locator('.player .queue-link').click();
+		await expect(member.page.getByRole('heading', { level: 1, name: 'Queue' })).toBeVisible();
+		await member.page.getByRole('button', { name: 'Play Paper Orbit', exact: true }).click();
+		await expect(member.page.locator('.current h2')).toHaveText('Paper Orbit');
 		const now = await room(host, created.roomId);
 		expect(now.playback.entryId).toBe(queued.entries[1].id);
 	} finally {
@@ -217,25 +221,29 @@ test('a non-host member pauses the room and picks a song', async ({ browser, bas
 	}
 });
 
-test('a search result row adds by tapping the row itself, without starting local playback', async ({ browser, baseURL }) => {
+test('a track menu adds to the shared queue without starting playback', async ({ browser, baseURL }) => {
 	const host = await openHost(browser, baseURL);
 	try {
-		const created = await createRoom(host, 'Row add', false);
+		const created = await createRoom(host, 'Menu add', false);
 		await host.page.goto(`/party?room=${created.roomId}`);
-		await expect(host.page.getByRole('heading', { name: 'Queue' })).toBeVisible();
-		await expect(host.page.locator('.now-card')).toContainText('Nothing playing');
-
-		await host.page.getByRole('button', { name: 'Add songs' }).first().click();
-		await host.page.getByPlaceholder('Search your library').fill('Glass');
-		const row = host.page.getByRole('button', { name: 'Add Glass Meridian to the party' });
-		await expect(row).toBeVisible();
-		// Tap the title part of the row, not the Add pill: the whole row is
-		// the Add action, and it only queues — this device stays silent.
-		await row.locator('.result-title').click();
-		await expect(host.page.locator('.queue-row')).toContainText('Glass Meridian');
-		await expect(host.page.getByRole('button', { name: 'Glass Meridian is in the queue' })).toBeVisible();
-		await expect(host.page.locator('.now-card')).toContainText('Nothing playing');
-		expect((await room(host, created.roomId)).playback.entryId).toBeNull();
+		await expect(host.page.locator('.party-hub')).toBeVisible();
+		// A client-side navigation keeps the restored room while using the
+		// normal library UI.
+		await host.page.evaluate(() => {
+			const link = document.createElement('a');
+			link.href = '/album/alb-1';
+			document.body.append(link);
+			link.click();
+		});
+		await host.page.waitForURL('**/album/alb-1');
+		await host.page.getByLabel('More options for Glass Meridian').click();
+		await host.page.getByRole('menuitem', { name: 'Add to queue' }).click();
+		await host.page.locator('.player .queue-link').click();
+		await expect(host.page.getByRole('heading', { level: 1, name: 'Queue' })).toBeVisible();
+		await expect(host.page.locator('.queue-root')).toContainText('Glass Meridian');
+		const now = await room(host, created.roomId);
+		expect(now.playback.entryId).toBeNull();
+		expect(now.entries).toHaveLength(1);
 	} finally {
 		await closeAll(host);
 	}

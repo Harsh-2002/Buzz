@@ -1,6 +1,7 @@
 import { ApiError, request } from '#lib/api/client.ts';
 import type { Track } from '#lib/api/types.ts';
 import { guestLinkEntry } from '#lib/state/guest-link.js';
+import type { PlayContext } from '#lib/state/queue-order.ts';
 
 export interface PartyPlayback {
 	entryId: string | null;
@@ -23,6 +24,7 @@ export interface PartyMember {
 
 export interface PartySettings {
 	membersCanAdd: boolean;
+	membersCanControl: boolean;
 	/** The host's phone-listening opt-in for guests. Default off. */
 	guestAudio: boolean;
 }
@@ -49,6 +51,8 @@ export interface PartyGuestMeta {
 export interface PartySnapshot {
 	source: PartySource;
 	radioListeningAllowed: boolean;
+	/** Member-only display context (playlist/album label); never sent to guests. */
+	context: PlayContext | null;
 	id: string;
 	name: string;
 	visibility: PartyVisibility;
@@ -100,12 +104,33 @@ export interface PartyGuestLinkResult {
 	guestExpiresAt: string;
 }
 
+export interface PartyQueueSeed {
+	trackIds: string[];
+	currentIndex?: number | null;
+	positionMs?: number;
+	playing?: boolean;
+	context?: PlayContext | null;
+}
+
 export interface PartyCreateOptions {
 	name: string;
 	visibility: PartyVisibility;
 	/** Public rooms only; sent only when visibility is 'public'. */
 	guestLinkMinutes?: number;
 	guestAcknowledgement?: boolean;
+	source?: PartySource;
+	queue?: PartyQueueSeed;
+}
+
+export interface PartyBatchRequest {
+	mode: 'replace' | 'append' | 'next';
+	trackIds: string[];
+	currentIndex?: number | null;
+	positionMs?: number;
+	playing?: boolean;
+	context?: PlayContext | null;
+	audioFormats?: string[];
+	source?: 'queue';
 }
 
 /** The display-only snapshot a guest receives. It has no track identity. */
@@ -123,6 +148,7 @@ export interface PartyGuestEntry {
 export interface PartyGuestSnapshot {
 	source: PartySource;
 	radioListeningAllowed: boolean;
+	permissions: { add: boolean; controlPlayback: boolean };
 	id: string;
 	name: string;
 	visibility: 'public';

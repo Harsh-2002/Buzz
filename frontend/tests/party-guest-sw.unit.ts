@@ -32,7 +32,10 @@ function load() {
 		Response,
 		URL,
 		console,
-		Promise
+		Promise,
+		AbortController,
+		setTimeout,
+		clearTimeout
 	});
 	vm.runInContext(readFileSync(new URL('../static/sw.js', import.meta.url), 'utf8'), context);
 	return { listeners, stored };

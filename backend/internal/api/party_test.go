@@ -41,9 +41,11 @@ type partySnapshot struct {
 	You      string           `json:"you"`
 	Members  []partyMemberDTO `json:"members"`
 	Settings struct {
-		MembersCanAdd bool `json:"membersCanAdd"`
+		MembersCanAdd     bool `json:"membersCanAdd"`
+		MembersCanControl bool `json:"membersCanControl"`
 	} `json:"settings"`
-	Limits struct {
+	Context *partyContextDTO `json:"context"`
+	Limits  struct {
 		Members int `json:"members"`
 		Entries int `json:"entries"`
 	} `json:"limits"`
@@ -63,6 +65,13 @@ type partySnapshot struct {
 		AnchoredAt time.Time `json:"anchoredAt"`
 		ServerTime time.Time `json:"serverTime"`
 	} `json:"playback"`
+}
+
+type partyContextDTO struct {
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Href  string `json:"href"`
 }
 
 type partyCreated struct {
@@ -148,8 +157,8 @@ func TestPartyCreateJoinSnapshotAndVisibility(t *testing.T) {
 	if invite == "" || room.ID == "" || room.Revision == 0 || !room.Host || room.You == "" ||
 		room.Name != "Demo A's room" || len(room.Members) != 1 ||
 		room.Members[0].Name != "Demo A" || !room.Members[0].Host || room.Members[0].Online ||
-		!room.Settings.MembersCanAdd || room.Limits.Members != 8 || room.Limits.Entries != 50 ||
-		room.Entries == nil || len(room.Entries) != 0 || room.Playback.EntryID != nil || room.Playback.Playing ||
+		!room.Settings.MembersCanAdd || !room.Settings.MembersCanControl || room.Limits.Members != 8 || room.Limits.Entries != 500 ||
+		room.Context != nil || room.Entries == nil || len(room.Entries) != 0 || room.Playback.EntryID != nil || room.Playback.Playing ||
 		room.Playback.PositionMs != 0 || room.Playback.AnchoredAt.IsZero() || room.Playback.ServerTime.Before(room.Playback.AnchoredAt) {
 		t.Fatalf("create did not return the contract snapshot: %+v", room)
 	}
@@ -664,7 +673,21 @@ func TestPartyCaps(t *testing.T) {
 		t.Fatalf("full room members = %d", len(view.Members))
 	}
 
-	room = fillPartyQueue(t, host, path, room, 50)
+	// The queue cap is 500 entries; a full queue refuses another single add.
+	seedIDs := make([]string, 500)
+	for index := range seedIDs {
+		seedIDs[index] = "trk-101"
+	}
+	room = partyRequest[partySnapshot](host, "POST", path+"/queue/batch", map[string]any{
+		"mode": "replace", "trackIds": seedIDs, "revision": room.Revision,
+		"currentIndex": 0, "playing": false, "positionMs": 0,
+	}, 200, "")
+	if len(room.Entries) != 500 {
+		t.Fatalf("seeded queue = %d entries, want %d", len(room.Entries), 500)
+	}
+	partyRequest[any](host, "POST", path+"/queue/batch", map[string]any{
+		"mode": "append", "trackIds": []string{"trk-101"}, "revision": room.Revision,
+	}, 409, "conflict")
 	partyRequest[any](host, "POST", path+"/queue", map[string]any{"trackId": "trk-101", "revision": room.Revision}, 409, "conflict")
 
 	// A single account may host only a bounded number of live rooms; another

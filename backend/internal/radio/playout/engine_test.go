@@ -229,7 +229,9 @@ func TestEngineStartsPrefetchesAndTransitions(t *testing.T) {
 		t.Errorf("A fetches after listeners = %d", got)
 	}
 
-	now = now.Add(10 * time.Second)
+	// Late beyond the audible listener target delay (publisher delay + buffer):
+	// the recovered track starts at the audible edge rather than producer-live.
+	now = now.Add(13 * time.Second)
 	tickPrepared(t, engine, ctx)
 	if engine.current == nil || engine.current.TrackID != "trkB" {
 		t.Fatalf("current after transition = %+v", engine.current)
@@ -237,10 +239,16 @@ func TestEngineStartsPrefetchesAndTransitions(t *testing.T) {
 	if state := engine.Status(); state != "on_air" {
 		t.Errorf("status = %q", state)
 	}
-	recovered := engine.ring.Latest(1)[0]
-	if engine.current.StartSample <= engine.previous.EndSample || recovered.StartSample != engine.current.StartSample ||
-		recovered.Discontinuity != 1 {
-		t.Errorf("late recovery did not publish a dated discontinuity at the start of the new track")
+	recovered := false
+	for _, segment := range engine.ring.Latest(8) {
+		if segment.StartSample == engine.current.StartSample && segment.Discontinuity == 1 {
+			recovered = true
+			break
+		}
+	}
+	if engine.current.StartSample <= engine.previous.EndSample || !recovered {
+		t.Errorf("late recovery did not publish a dated discontinuity at the start of the new track: current=%d previousEnd=%d",
+			engine.current.StartSample, engine.previous.EndSample)
 	}
 	if got := fetcher.callCount("jfB"); got != 1 {
 		t.Errorf("B refetched: %d", got)
