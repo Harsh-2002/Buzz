@@ -73,11 +73,14 @@ func (e *Engine) collectNext(ctx context.Context, current *program) {
 		return
 	}
 	if result.err != nil {
-		if job.input.SlotID != "" && job.input.SlotID == e.lockedNextID && isMissingTrack(result.err) {
-			e.replaceMissingNext(ctx, current, job.input)
-			return
+		switch {
+		case isMissingTrack(result.err) && job.input.EntryID != "":
+			e.replaceInvalidNext(ctx, current, job.input, false)
+		case isUnusableProgram(result.err) && job.input.EntryID != "":
+			e.replaceInvalidNext(ctx, current, job.input, true)
+		default:
+			e.retryNext(result.err)
 		}
-		e.retryNext(result.err)
 		return
 	}
 	prog := result.program
@@ -105,10 +108,28 @@ func (e *Engine) collectNext(ctx context.Context, current *program) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) replaceMissingNext(ctx context.Context, current *program, input programInput) {
+func (e *Engine) replaceInvalidNext(
+	ctx context.Context,
+	current *program,
+	input programInput,
+	unusable bool,
+) {
 	now := e.now().UnixMilli()
-	if err := e.markMissingTrack(ctx, input.TrackID, input.EntryID, now); err != nil {
+	var err error
+	if unusable {
+		e.logger.Warn("Track cannot be prepared; skipping it", "title", input.Title, "track", input.TrackID)
+		err = e.markUnusableTrack(ctx, input.TrackID, input.EntryID, now)
+	} else {
+		err = e.markMissingTrack(ctx, input.TrackID, input.EntryID, now)
+	}
+	if err != nil {
 		e.retryNext(err)
+		return
+	}
+	if input.SlotID == "" || input.SlotID != e.lockedNextID {
+		// An unlocked candidate: invalidation makes nextInput choose another
+		// entry, so request it again instead of waiting on the old failure.
+		e.requestNext(ctx, current)
 		return
 	}
 	if _, err := promotion.Fallback(ctx, e.store, e.epoch, input.SlotID, now); errors.Is(err, promotion.ErrNoEligible) {
@@ -118,10 +139,13 @@ func (e *Engine) replaceMissingNext(ctx context.Context, current *program, input
 		}
 		e.mu.Lock()
 		e.noNext = true
+		e.lockedNextID = ""
 		e.mu.Unlock()
 	} else if err != nil {
 		e.retryNext(err)
 	} else {
+		// Fallback rewrote the same planned slot; keep it locked so the next
+		// prepared program is treated as the confirmed handoff.
 		e.requestNext(ctx, current)
 	}
 }

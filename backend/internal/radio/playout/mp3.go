@@ -445,7 +445,7 @@ func (e *Engine) fetchMP3Frames(ctx context.Context, jellyfinID string, segments
 	if err != nil {
 		return nil, fmt.Errorf("playout: fetch MP3: %w", err)
 	}
-	stream, err := audio.ParseMP3(body, audio.Limits{MaxBytes: 32 << 20})
+	stream, err := audio.ParseMP3(body, audio.Limits{MaxBytes: audio.MaxRenditionBytes})
 	if err != nil {
 		return nil, fmt.Errorf("playout: parse MP3: %w", err)
 	}

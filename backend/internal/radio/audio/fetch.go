@@ -8,8 +8,6 @@ import (
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/jellyfin"
 )
 
-const maxRenditionBytes = 32 << 20
-
 // UniversalFetcher reads a normalized rendition from Jellyfin /universal.
 type UniversalFetcher struct {
 	client *jellyfin.Client
@@ -31,12 +29,12 @@ func (f *UniversalFetcher) Fetch(ctx context.Context, profile Profile, itemID st
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRenditionBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxRenditionBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("audio: read rendition: %w", err)
 	}
-	if len(body) > maxRenditionBytes {
-		return nil, fmt.Errorf("audio: rendition exceeds %d bytes", maxRenditionBytes)
+	if len(body) > MaxRenditionBytes {
+		return nil, fmt.Errorf("audio: rendition exceeds %d bytes: %w", MaxRenditionBytes, ErrRenditionTooLarge)
 	}
 	if len(body) == 0 {
 		return nil, fmt.Errorf("audio: empty rendition")

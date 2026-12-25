@@ -423,6 +423,13 @@ func (e *Engine) acquire(ctx context.Context) error {
 			e.logger.Warn("Track is no longer available; continuing with the queue")
 			return errNoProgram
 		}
+		if isUnusableProgram(err) {
+			if err := e.recoverUnusableStartupSlot(ctx, row); err != nil {
+				return err
+			}
+			e.logger.Warn("Track cannot be prepared; continuing with the queue", "track", row.TrackID)
+			return errNoProgram
+		}
 		return err
 	}
 

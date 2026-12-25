@@ -13,7 +13,7 @@ import (
 
 const (
 	maxMixBytes = 1 << 20
-	maxMP3Bytes = 32 << 20
+	maxMP3Bytes = MaxRenditionBytes
 	// CrossfadeFrames is about 0.84 s and an exact multiple of both codec frame grids.
 	CrossfadeFrames  = 36
 	CrossfadeSamples = CrossfadeFrames * AACFrameSamples

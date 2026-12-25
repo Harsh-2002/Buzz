@@ -104,14 +104,39 @@ func (e *Engine) activeSlot(ctx context.Context) (*slotRow, error) {
 	return &row, err
 }
 
+// errUnusableProgram marks a rendition that retrying the same slot can never
+// fix (invalid encoding, over-limit size, empty stream). The caller suppresses
+// that track and lets the queue continue instead of stalling the station.
+var errUnusableProgram = errors.New("playout: program cannot be prepared")
+
+func isUnusableProgram(err error) bool {
+	return errors.Is(err, errUnusableProgram)
+}
+
 func isMissingTrack(err error) bool {
 	var upstream *jellyfin.StatusError
 	return errors.As(err, &upstream) && (upstream.StatusCode == http.StatusNotFound || upstream.StatusCode == http.StatusGone)
 }
 
 func (e *Engine) recoverMissingStartupSlot(ctx context.Context, row *slotRow) error {
+	return e.recoverStartupSlot(ctx, row, func(ctx context.Context, now int64) error {
+		return e.markMissingTrack(ctx, row.TrackID, row.EntryID.String, now)
+	})
+}
+
+func (e *Engine) recoverUnusableStartupSlot(ctx context.Context, row *slotRow) error {
+	return e.recoverStartupSlot(ctx, row, func(ctx context.Context, now int64) error {
+		return e.markUnusableTrack(ctx, row.TrackID, row.EntryID.String, now)
+	})
+}
+
+func (e *Engine) recoverStartupSlot(
+	ctx context.Context,
+	row *slotRow,
+	mark func(context.Context, int64) error,
+) error {
 	now := e.now().UnixMilli()
-	if err := e.markMissingTrack(ctx, row.TrackID, row.EntryID.String, now); err != nil {
+	if err := mark(ctx, now); err != nil {
 		return err
 	}
 	if row.Confirmed {
@@ -129,6 +154,26 @@ func (e *Engine) recoverMissingStartupSlot(ctx context.Context, row *slotRow) er
 			WHERE epoch = ? AND closed_at_ms IS NULL
 			  AND NOT EXISTS (SELECT 1 FROM slots WHERE epoch = ? AND state = 'planned')`,
 			now, e.epoch, e.epoch)
+		return err
+	})
+}
+
+// markUnusableTrack suppresses a rendition the station cannot prepare without
+// deleting it from the library, and invalidates its round entry so fallback
+// and future rounds move on.
+func (e *Engine) markUnusableTrack(ctx context.Context, trackID, entryID string, now int64) error {
+	return e.store.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tracks SET suppressed_at_ms = COALESCE(suppressed_at_ms, ?) WHERE id = ?`,
+			now, trackID); err != nil {
+			return err
+		}
+		if entryID == "" {
+			return nil
+		}
+		_, err := tx.ExecContext(ctx, `
+			UPDATE entries SET invalidated_at_ms = ?
+			WHERE id = ? AND invalidated_at_ms IS NULL`, now, entryID)
 		return err
 	})
 }
@@ -207,15 +252,18 @@ func (e *Engine) fetchProgram(ctx context.Context, input programInput) (*program
 	defer cancel()
 	body, err := e.fetcher.Fetch(fetchCtx, audio.ProfileAAC, input.JellyfinID)
 	if err != nil {
+		if errors.Is(err, audio.ErrRenditionTooLarge) {
+			return nil, fmt.Errorf("%w: %v", errUnusableProgram, err)
+		}
 		return nil, fmt.Errorf("playout: fetch AAC: %w", err)
 	}
-	stream, err := audio.ParseAAC(body, audio.Limits{MaxBytes: 32 << 20})
+	stream, err := audio.ParseAAC(body, audio.Limits{MaxBytes: audio.MaxRenditionBytes})
 	if err != nil {
-		return nil, fmt.Errorf("playout: parse AAC: %w", err)
+		return nil, fmt.Errorf("%w: parse AAC: %v", errUnusableProgram, err)
 	}
 	segments, err := audio.SegmentAAC(stream, input.StartSample)
 	if err != nil {
-		return nil, fmt.Errorf("playout: segment AAC: %w", err)
+		return nil, fmt.Errorf("%w: segment AAC: %v", errUnusableProgram, err)
 	}
 	artists := parseStrings(input.ArtistsJSON)
 	genres := parseStrings(input.GenresJSON)
@@ -226,7 +274,7 @@ func (e *Engine) fetchProgram(ctx context.Context, input programInput) (*program
 	}
 	endSample := input.StartSample + stream.Info.SampleCount
 	if endSample <= input.StartSample {
-		return nil, errors.New("playout: empty program")
+		return nil, fmt.Errorf("%w: empty program", errUnusableProgram)
 	}
 	return &program{
 		SlotID:        input.SlotID,

@@ -8,6 +8,10 @@ import (
 )
 
 const (
+	// MaxRenditionBytes bounds one normalized Jellyfin rendition fetched into
+	// memory for playout. Long mixes are valid station material; 96 MiB covers
+	// roughly 83 minutes at the 160 kbps normalization target.
+	MaxRenditionBytes = 96 << 20
 	// StationSampleRate is the shared station clock rate.
 	StationSampleRate = 44100
 	// AACFrameSamples is one AAC-LC frame.
@@ -86,6 +90,9 @@ type Limits struct {
 
 // ErrNotImplemented is retained for optional future transports.
 var ErrNotImplemented = errors.New("audio: not implemented")
+
+// ErrRenditionTooLarge means Jellyfin produced a rendition over the fetch cap.
+var ErrRenditionTooLarge = errors.New("audio: rendition exceeds limit")
 
 // Fetcher retrieves one normalized rendition from the source.
 type Fetcher interface {

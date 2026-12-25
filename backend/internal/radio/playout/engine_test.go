@@ -3,6 +3,7 @@ package playout
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -562,6 +563,92 @@ func TestTransitionRotatesToFreshRound(t *testing.T) {
 	}
 	if queueRoundID != newRoundID {
 		t.Errorf("latest queue event round = %q, want %q", queueRoundID, newRoundID)
+	}
+}
+
+func TestUnusableLockedNextIsSuppressedAndFallbackPlays(t *testing.T) {
+	st, err := store.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	insertProgramTrack(t, st, "trkA", "jfA", "Track A", "mediaA", 240000)
+	insertProgramTrack(t, st, "trkB", "jfB-bad", "Long broken track", "mediaB", 3681840)
+	insertProgramTrack(t, st, "trkC", "jfC", "Track C", "mediaC", 240000)
+	nowMS := now.UnixMilli()
+	if _, err := st.SQL().Exec(`
+		INSERT INTO rounds(id, epoch, opened_at_ms, cutoff_at_ms, cutoff_sample, algorithm_version, details_json)
+		VALUES('round', 'epoch', ?, ?, 9216, 1, ?)`,
+		nowMS-1000, nowMS+100000,
+		`{"promotion":{"frozenOrder":["entryB","entryC"]}}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SQL().Exec(`
+		INSERT INTO entries(id, round_id, track_id, rank, score, revision, reason_json)
+		VALUES('entryA', 'round', 'trkA', 1, 0.5, 0, '{}'),
+		       ('entryB', 'round', 'trkB', 2, 0.5, 0, '{}'),
+		       ('entryC', 'round', 'trkC', 3, 0.5, 0, '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SQL().Exec(`
+		INSERT INTO slots(id, epoch, start_sample, end_sample, start_at_ms, track_id, entry_id, media_revision, state, decision_json)
+		VALUES('slotA', 'epoch', 0, 10584000, ?, 'trkA', 'entryA', 'mediaA', 'playing', '{}'),
+		       ('slotB', 'epoch', 10584000, 21168000, ?, 'trkB', 'entryB', 'mediaB', 'planned', '{"winnerReason":"votes"}')`,
+		nowMS, nowMS+240000); err != nil {
+		t.Fatal(err)
+	}
+	fetcher := &fakeFetcher{
+		data: map[string][]byte{
+			"jfA":     aacFixture(4),
+			"jfB-bad": []byte("not an ADTS stream"),
+			"jfC":     aacFixture(4),
+		},
+		calls: make(map[string]int),
+	}
+	engine, err := New(st, fetcher, "epoch", Options{
+		Now:             func() time.Time { return now },
+		InitialSegments: 2,
+		Delay:           100 * time.Millisecond,
+		FetchTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tickPrepared(t, engine, ctx)
+	if engine.current == nil || engine.current.TrackID != "trkA" {
+		t.Fatalf("current = %+v", engine.current)
+	}
+	// The first prefetch failure is collected and replaced by the fallback
+	// candidate; collect that replacement on the next tick.
+	tickPrepared(t, engine, ctx)
+	if engine.next == nil || engine.next.TrackID != "trkC" || engine.next.EntryID != "entryC" {
+		t.Fatalf("fallback next = %+v", engine.next)
+	}
+	var suppressed sql.NullInt64
+	if err := st.SQL().QueryRow("SELECT suppressed_at_ms FROM tracks WHERE id = 'trkB'").Scan(&suppressed); err != nil {
+		t.Fatal(err)
+	}
+	if !suppressed.Valid {
+		t.Fatal("unusable track was not suppressed")
+	}
+	var invalidated sql.NullInt64
+	if err := st.SQL().QueryRow("SELECT invalidated_at_ms FROM entries WHERE id = 'entryB'").Scan(&invalidated); err != nil {
+		t.Fatal(err)
+	}
+	if !invalidated.Valid {
+		t.Fatal("unusable entry was not invalidated")
+	}
+	var trackID string
+	if err := st.SQL().QueryRow("SELECT track_id FROM slots WHERE id = 'slotB'").Scan(&trackID); err != nil {
+		t.Fatal(err)
+	}
+	if trackID != "trkC" {
+		t.Fatalf("fallback slot track = %q, want trkC", trackID)
+	}
+	if state := engine.Status(); state != "on_air" {
+		t.Fatalf("status = %q, want on_air", state)
 	}
 }
 
