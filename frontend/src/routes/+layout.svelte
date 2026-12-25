@@ -10,6 +10,8 @@
 	import PlaylistDialogHost from '#lib/components/PlaylistDialogHost.svelte';
 	import PlaylistPicker from '#lib/components/PlaylistPicker.svelte';
 	import PlaylistToast from '#lib/components/PlaylistToast.svelte';
+	import RouteSkeleton from '#lib/components/RouteSkeleton.svelte';
+	import { routeSkeletonKind, type RouteSkeletonKind } from '#lib/components/skeleton.ts';
 	import { purgeArt } from '#lib/art/cache.ts';
 	import {
 		cancelCatalogRetries,
@@ -88,6 +90,43 @@
 	let projectionPreparing = $derived(
 		navigating !== null && projectionStatus.preparing && page.url.pathname !== '/setup'
 	);
+	let slowRouteKind = $state<RouteSkeletonKind | null>(null);
+	let slowRouteTimer: ReturnType<typeof setTimeout> | undefined;
+
+	// Fast navigations keep the previous page until the new one is ready. If a
+	// navigation stretches past a short beat (weak network or a large list),
+	// swap in the destination's skeleton so the app never looks frozen.
+	$effect(() => {
+		const nav = navigating;
+		const preparing = projectionPreparing;
+		const guest = guestMode;
+		const currentPath = page.url.pathname;
+		if (slowRouteTimer) {
+			clearTimeout(slowRouteTimer);
+			slowRouteTimer = undefined;
+		}
+		if (!nav?.to || guest || preparing || isSetup) {
+			slowRouteKind = null;
+			return;
+		}
+		const target = nav.to.url;
+		if (target.pathname === currentPath) {
+			slowRouteKind = null;
+			return;
+		}
+		const kind = routeSkeletonKind(target.pathname);
+		slowRouteKind = null;
+		slowRouteTimer = setTimeout(() => {
+			slowRouteTimer = undefined;
+			slowRouteKind = kind;
+		}, 180);
+		return () => {
+			if (slowRouteTimer) {
+				clearTimeout(slowRouteTimer);
+				slowRouteTimer = undefined;
+			}
+		};
+	});
 
 	let offlineText = $derived(
 		network.usingCache
@@ -535,10 +574,12 @@
 				<p class="preparing-status" role="status">Preparing your music…</p>
 			{/if}
 			<div class="page-frame" class:route-enter={routeEnter}>
-				{#if isSetup || showPlayer || isRadio}
+				{#if slowRouteKind}
+					<RouteSkeleton kind={slowRouteKind} label="Loading…" />
+				{:else if isSetup || showPlayer || isRadio}
 					{@render children()}
 				{:else}
-					<p class="session-loading" role="status">Connecting to Jellyfin…</p>
+					<RouteSkeleton kind="auth" label="Connecting to Jellyfin…" />
 				{/if}
 			</div>
 		</main>
@@ -630,11 +671,6 @@
 		--accent-ink: #142c20;
 		color: var(--ink);
 		background: var(--bg);
-	}
-
-	.session-loading {
-		text-align: center;
-		color: var(--muted);
 	}
 
 	/* Fixed and pointer-transparent: the calm preparing notice must never

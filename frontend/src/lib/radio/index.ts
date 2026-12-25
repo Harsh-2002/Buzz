@@ -69,6 +69,16 @@ export function adoptRadioPlayback(listener: symbol): boolean {
 	return true;
 }
 
+/**
+ * Give a Party-adopted station stream back to ordinary personal Radio without
+ * restarting it. The attachment stays live and current playback continues.
+ */
+export function releaseRadioToStation(listener: symbol): boolean {
+	if (!attachment || owner !== listener) return false;
+	owner = undefined;
+	return true;
+}
+
 /** Stop locally before Music sets a new source. This does not stop the station. */
 export function stopRadioPlayback(listener?: symbol): void {
 	if (listener !== undefined && owner !== listener) return;

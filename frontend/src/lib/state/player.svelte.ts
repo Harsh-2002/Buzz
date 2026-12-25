@@ -65,8 +65,20 @@ export type { PlayContext, QueueItem, RepeatMode, TrackSource } from '#lib/state
  */
 export interface PlayerAudioLease {
 	readonly audio: HTMLAudioElement;
+	/** Commit a deferred lease so it owns the element; no-op for an active lease. */
+	activate(): boolean;
+	/** Drop a deferred lease without disturbing current playback. */
+	cancel(): void;
 	release(): void;
 }
+
+/** A negotiated personal playback start that can be committed after a lease ends. */
+export interface PersonalHandoff {
+	commit(options: { playing: boolean }): void;
+	cancel(): void;
+}
+
+type AudioLeaseOwner = { mode: 'party' | 'station'; token: symbol };
 
 type PlaybackErrorKind =
 	| 'unsupported'
@@ -401,7 +413,9 @@ class PlayerStore {
 	private historyUpload: { events: HistoryEvent[]; task: Promise<void> } | null = null;
 	private upcoming: UpcomingPreparation | null = null;
 	private bound = false;
-	private leaseOwner = $state.raw<{ mode: 'party' | 'station' } | null>(null);
+	private leaseOwner = $state.raw<AudioLeaseOwner | null>(null);
+	/** A party handoff waiting for its stream plan before taking the element. */
+	private pendingLease: AudioLeaseOwner | null = null;
 	private startAttempt: StartAttempt | null = null;
 	private intentGeneration = 0;
 	private similarRequest = 0;
@@ -735,6 +749,7 @@ class PlayerStore {
 			this.reconcileTimer = null;
 		}
 		this.leaseOwner = null;
+		this.pendingLease = null;
 		this.audio = null;
 		this.cancelUpcomingPreparation();
 		this.discardSeekFlush();
@@ -1339,16 +1354,7 @@ class PlayerStore {
 		);
 	}
 
-	/**
-	 * Suspend personal playback and hand the shared element to another owner.
-	 * The element is cleared and the personal stream is stopped first; all
-	 * personal listeners ignore this element until release. Returns null when
-	 * another owner already holds the lease or the player is not attached.
-	 */
-	acquireAudioLease(mode: 'party' | 'station' = 'party'): PlayerAudioLease | null {
-		const audio = this.audio;
-		if (!audio || this.leaseOwner) return null;
-		const owner = { mode };
+	private beginLease(owner: AudioLeaseOwner, clearElement: boolean): void {
 		this.leaseOwner = owner;
 		this.clearPausedPrewarm();
 		this.transferLedger = null;
@@ -1363,23 +1369,82 @@ class PlayerStore {
 		this.userPaused = true;
 		this.playing = false;
 		this.buffering = false;
-		audio.pause();
-		audio.removeAttribute('src');
-		audio.load();
+		const audio = this.audio;
+		if (clearElement && audio) {
+			audio.pause();
+			audio.removeAttribute('src');
+			audio.load();
+		}
 		this.applyVolume();
 		this.persist();
 		this.clearMediaSession();
 		// A clean personal stop, not a room report. History stays pending until
 		// the lease is released.
 		void this.stopSession(false, false);
+	}
+
+	/**
+	 * Suspend personal playback and hand the shared element to another owner.
+	 * The element is cleared and the personal stream is stopped first; all
+	 * personal listeners ignore this element until release. A deferred lease
+	 * reserves the handoff while the caller resolves a replacement plan, so
+	 * the previous source stays audible until {@link PlayerAudioLease.activate}
+	 * commits the swap. Returns null when another owner already holds the
+	 * lease or the player is not attached.
+	 */
+	acquireAudioLease(
+		mode: 'party' | 'station' = 'party',
+		options: { deferred?: boolean } = {}
+	): PlayerAudioLease | null {
+		const audio = this.audio;
+		if (!audio || this.pendingLease) return null;
+		const deferred = options.deferred === true;
+		if (this.leaseOwner && !(deferred && this.leaseOwner.mode === 'station')) return null;
+		const owner: AudioLeaseOwner = { mode, token: Symbol(mode) };
+		if (!deferred) {
+			this.beginLease(owner, true);
+			return {
+				audio,
+				activate: () => this.leaseOwner?.token === owner.token,
+				cancel: () => {},
+				release: () => this.releaseAudioLease(owner)
+			};
+		}
+		this.pendingLease = owner;
+		let activated = false;
+		const cancel = () => {
+			if (!activated && this.pendingLease === owner) this.pendingLease = null;
+		};
 		return {
 			audio,
-			release: () => this.releaseAudioLease(owner)
+			activate: () => {
+				if (activated) return this.leaseOwner?.token === owner.token;
+				if (this.pendingLease !== owner || this.leaseOwner) return false;
+				this.pendingLease = null;
+				activated = true;
+				this.beginLease(owner, false);
+				return true;
+			},
+			cancel,
+			release: () => {
+				if (activated || this.leaseOwner?.token === owner.token) {
+					this.releaseAudioLease(owner);
+					return;
+				}
+				cancel();
+			}
 		};
 	}
 
-	private releaseAudioLease(owner: object): void {
-		if (this.leaseOwner !== owner) return;
+	/** Re-label an active lease without releasing the shared element. */
+	retagLeaseMode(mode: 'party' | 'station'): void {
+		const owner = this.leaseOwner;
+		if (!owner || owner.mode === mode) return;
+		this.leaseOwner = { mode, token: owner.token };
+	}
+
+	private releaseAudioLease(owner: AudioLeaseOwner): void {
+		if (this.leaseOwner?.token !== owner.token) return;
 		this.cancelPendingStart();
 		this.cancelStallRecovery();
 		this.cancelUpcomingPreparation();
@@ -1508,6 +1573,173 @@ class PlayerStore {
 					}
 				: defaultPlayContext(source));
 		await this.playQueue(items, startIndex, positionMs, inferred, { shuffle });
+	}
+
+	/**
+	 * Negotiate personal playback for a queue handoff (ending a Party) while
+	 * another source is still audible. The returned handoff installs the
+	 * already-resolved source synchronously on commit, avoiding a network wait
+	 * between stopping the Party stream and starting the personal stream.
+	 */
+	async prepareQueueHandoff(
+		items: QueueItem[],
+		startIndex: number,
+		positionMs: number,
+		context?: PlayContext
+	): Promise<PersonalHandoff | null> {
+		const audio = this.audio;
+		if (!audio || items.length === 0 || !session.signedIn) return null;
+		const index = Math.max(0, Math.min(startIndex, items.length - 1));
+		const item = items[index];
+		if (!item || item.unavailable) return null;
+		const accountKey = session.accountKey;
+		const csrf = session.csrf;
+		const position = Math.max(0, positionMs);
+		let local: { url: string; durationMs: number } | null = null;
+		if (item.offline || !network.online || session.offline) {
+			const download = await downloads.resolveAudio(item.id, item.renditionId);
+			if (download) local = { url: download.url, durationMs: download.durationMs };
+		}
+		let started: PlaybackStartResponse | null = null;
+		let requestId: string | null = null;
+		if (!local) {
+			if (!network.online || session.offline) return null;
+			requestId = crypto.randomUUID();
+			try {
+				started = await request<PlaybackStartResponse>('/playback/start', {
+					method: 'POST',
+					csrf,
+					body: {
+						trackId: item.id,
+						positionMs: position,
+						requestId,
+						audioFormats: detectAudioFormats()
+					}
+				});
+			} catch {
+				return null;
+			}
+		}
+		if (session.accountKey !== accountKey || session.csrf !== csrf) {
+			if (started) this.stopStagedSession(started.playSessionId, position);
+			return null;
+		}
+		let finished = false;
+		const cancel = () => {
+			if (finished) return;
+			finished = true;
+			if (started) this.stopStagedSession(started.playSessionId, position);
+		};
+		const commit = ({ playing }: { playing: boolean }) => {
+			if (finished) return;
+			finished = true;
+			if (this.leaseOwner) {
+				if (started) this.stopStagedSession(started.playSessionId, position);
+				return;
+			}
+			if (!local && !started) return;
+			this.cancelPendingStart();
+			this.cancelStallRecovery();
+			this.cancelUpcomingPreparation();
+			this.discardSeekFlush();
+			this.resetProgressiveSeek();
+			this.resetRecoveryCounters();
+			this.decoderDowngradeAttempted = false;
+			this.preferCompatibleStream = false;
+			this.playSession = null;
+			this.playRequestId = null;
+			this.sequence = 0;
+			this.lastReportAt = 0;
+			this.bufferedEndMs = 0;
+			this.queue = items;
+			this.index = index;
+			this.trackEnded = false;
+			this.playContext = context ?? defaultPlayContext('queue');
+			this.shuffleRestore = null;
+			this.clearFailure();
+			this.notice = null;
+			this.durationMs = local?.durationMs || started?.durationMs || item.durationMs || 0;
+			this.positionMs = position;
+			this.playSession = started;
+			this.playRequestId = requestId;
+			const progressive = started?.rangeSupported === false;
+			if (progressive) this.preferCompatibleStream = true;
+			this.progressiveReleased = false;
+			const basePositionMs = progressive ? started!.timebase.basePositionMs : 0;
+			this.basePositionMs = basePositionMs;
+			if (progressive) this.positionMs = basePositionMs;
+			this.streamHasPlayed = false;
+			this.buffering = false;
+			this.playing = false;
+			this.userPaused = !playing;
+			this.deviceBlocked = false;
+			const streamUrl = local?.url ?? started!.streamUrl;
+			const offsetMs = local
+				? position
+				: progressive
+					? Math.max(0, position - basePositionMs)
+					: position;
+			const playId = started?.playSessionId ?? null;
+			audio.pause();
+			audio.src = streamUrl;
+			audio.load();
+			const seek = () => {
+				if (this.audio !== audio || (playId && this.playSession?.playSessionId !== playId)) return;
+				if (offsetMs > 0) {
+					try {
+						audio.currentTime = offsetMs / 1000;
+					} catch {
+						// Metadata may still be loading.
+					}
+				}
+			};
+			if (audio.readyState >= 1) seek();
+			else audio.addEventListener('loadedmetadata', seek, { once: true });
+			this.applyVolume();
+			this.persist();
+			this.syncMediaSession();
+			if (!playing) {
+				void this.report(true);
+				return;
+			}
+			this.userPaused = false;
+			void audio.play().then(
+				() => {
+					if (playId && this.playSession?.playSessionId === playId) {
+						this.recordHistory('start');
+						void this.flushHistory();
+					}
+				},
+				(error: unknown) => {
+					if (error instanceof DOMException && error.name === 'NotAllowedError') {
+						this.deviceBlocked = true;
+						this.userPaused = true;
+						this.notice = 'Tap to play.';
+						this.playing = false;
+						return;
+					}
+					this.handlePlaybackFailure(error);
+				}
+			);
+		};
+		return { commit, cancel };
+	}
+
+	private stopStagedSession(playSessionId: string, positionMs: number): void {
+		if (!session.csrf || !session.signedIn) return;
+		void request<void>('/playback/stop', {
+			method: 'POST',
+			csrf: session.csrf,
+			timeoutMs: 3_000,
+			body: {
+				playSessionId,
+				sequence: 1,
+				positionMs: Math.max(0, positionMs),
+				completed: false
+			}
+		}).catch(() => {
+			// Idempotent cleanup for an abandoned handoff.
+		});
 	}
 
 	async playQueue(

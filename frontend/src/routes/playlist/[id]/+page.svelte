@@ -11,6 +11,7 @@
 	import PlaylistTrackRow from '#lib/components/PlaylistTrackRow.svelte';
 	import SignInPanel from '#lib/components/SignInPanel.svelte';
 	import StatePanel from '#lib/components/StatePanel.svelte';
+	import TrackRowsSkeleton from '#lib/components/TrackRowsSkeleton.svelte';
 	import { network } from '#lib/state/network.svelte.ts';
 	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import { player } from '#lib/state/player.svelte.ts';
@@ -576,15 +577,18 @@
 				/>
 			{/each}
 		</ol>
-		{#if detail.hasMore}
+		{#if loadingMore}
+			<div class="load-more-skeleton">
+				<TrackRowsSkeleton rows={3} showIndex showArt label="Loading more songs…" />
+			</div>
+		{:else if detail.hasMore}
 			<div class="load-more">
 				<button
 					class="button button--secondary"
 					type="button"
-					disabled={loadingMore}
 					onclick={() => void loadMore()}
 				>
-					{loadingMore ? 'Loading…' : `Load more songs (${detail.total - detail.tracks.length})`}
+					Load more songs ({detail.total - detail.tracks.length})
 				</button>
 			</div>
 		{/if}
@@ -695,6 +699,10 @@
 		display: flex;
 		justify-content: center;
 		margin-top: var(--space-5);
+	}
+
+	.load-more-skeleton {
+		margin-top: var(--row-gap);
 	}
 
 	.loading {

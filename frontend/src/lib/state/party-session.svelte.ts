@@ -2,6 +2,7 @@ import { ApiError, request } from '#lib/api/client.ts';
 import {
 	adoptRadioPlayback,
 	radio,
+	releaseRadioToStation,
 	retainRadio,
 	stopRadioPlayback,
 	stopStationPlayback,
@@ -38,6 +39,7 @@ import {
 	detectAudioFormats,
 	player,
 	trackArtUrl,
+	type PersonalHandoff,
 	type PlayerAudioLease,
 	type QueueItem,
 	type PlayContext
@@ -346,8 +348,7 @@ class PartySessionStore {
 				signal: requestController.signal
 			});
 			if (requestController.signal.aborted) return false;
-			if (snapshot.source === 'radio') this.stopPersonalOutput();
-			this.accept(snapshot, true, performance.now());
+			this.accept(snapshot, true, performance.now(), { keepPersonal: true });
 			this.watch();
 			return true;
 		} catch (cause) {
@@ -416,7 +417,7 @@ class PartySessionStore {
 			}
 			if (requestController.signal.aborted) return null;
 			this.targetId = snapshot.id;
-			this.accept(snapshot, true, performance.now());
+			this.accept(snapshot, true, performance.now(), { keepPersonal: true });
 			this.invite = result.invite;
 			if (result.guestUrl && result.guestExpiresAt) {
 				this.holdGuestLink(result.guestUrl, result.guestExpiresAt);
@@ -435,7 +436,12 @@ class PartySessionStore {
 		}
 	}
 
-	accept(snapshot: PartySnapshot, fresh = true, receivedAt = performance.now()): void {
+	accept(
+		snapshot: PartySnapshot,
+		fresh = true,
+		receivedAt = performance.now(),
+		options: { keepPersonal?: boolean } = {}
+	): void {
 		if (this.room && this.room.id !== snapshot.id) return;
 		if (!shouldAcceptSnapshot(this.room?.revision ?? null, snapshot.revision)) return;
 		// A secret only belongs to the host tenure that minted it. Losing the
@@ -465,7 +471,7 @@ class PartySessionStore {
 			else this.releasePartyRadio();
 		} else {
 			if (wasRadio) this.releasePartyRadio();
-			if (!this.leased) {
+			if (!this.leased && !options.keepPersonal) {
 				// Entering a shared queue must not leave a hidden personal
 				// stream (or radio) playing under the Party player bar. This
 				// device listens only after its own Listen/Play gesture.
@@ -970,28 +976,58 @@ class PartySessionStore {
 
 	async endRoom(): Promise<boolean> {
 		const snapshot = this.room;
+		if (!snapshot) return false;
 		const position = this.positionMs;
-		const wasPlaying = Boolean(snapshot?.playback.playing);
-		const result = await this.send('', 'DELETE', null);
-		if (!result.ok) return false;
-		this.reset('Party ended.');
-		// Ending the party hands the shared queue back to the host as their
-		// personal queue, where it left off; a paused party returns paused.
-		if (snapshot && snapshot.source === 'queue') {
+		const wasPlaying = Boolean(snapshot.playback.playing);
+		let handoff: PersonalHandoff | null = null;
+		let fallbackTracks: NonNullable<PartyEntry['track']>[] = [];
+		let fallbackIndex = 0;
+		if (snapshot.source === 'queue') {
 			const entries = snapshot.entries.filter(
-				(entry): entry is typeof entry & { track: NonNullable<typeof entry.track> } =>
+				(entry): entry is PartyEntry & { track: NonNullable<PartyEntry['track']> } =>
 					Boolean(entry.track)
 			);
 			if (entries.length > 0) {
-				const tracks = entries.map((entry) => entry.track);
+				const items = entries.map(partyEntryItem);
 				let startIndex = entries.findIndex((entry) => entry.id === snapshot.playback.entryId);
 				if (startIndex < 0) startIndex = 0;
-				void player
-					.playFromTracks(tracks, startIndex, 'queue', position, snapshot.context ?? undefined)
-					.then(() => {
-						if (!wasPlaying) player.pause();
-					});
+				fallbackTracks = entries.map((entry) => entry.track);
+				fallbackIndex = startIndex;
+				// Resolve the personal stream while the party audio still plays,
+				// so ending the room swaps sources without a network pause.
+				handoff = await player.prepareQueueHandoff(
+					items,
+					startIndex,
+					position,
+					snapshot.context ?? undefined
+				);
 			}
+		}
+		const result = await this.send('', 'DELETE', null);
+		if (!result.ok) {
+			handoff?.cancel();
+			return false;
+		}
+		if (snapshot.source === 'radio' && releaseRadioToStation(this.radioOwner)) {
+			// Ending a Radio party leaves the adopted station playing on this
+			// device as ordinary personal Radio, without restarting the stream.
+			this.radioRequested = false;
+			player.retagLeaseMode('station');
+		}
+		this.reset('Party ended.');
+		if (handoff) {
+			// Commit synchronously after the room lease and controller are gone.
+			handoff.commit({ playing: wasPlaying });
+		} else if (fallbackTracks.length > 0 && wasPlaying) {
+			// Fallback when handoff preparation was unavailable (for example
+			// while offline without a downloaded rendition).
+			void player.playFromTracks(
+				fallbackTracks,
+				fallbackIndex,
+				'queue',
+				position,
+				snapshot.context ?? undefined
+			);
 		}
 		return true;
 	}
@@ -1024,9 +1060,9 @@ class PartySessionStore {
 			}
 			return;
 		}
+		if (this.controller && !this.lease) this.stopListening();
 		if (!this.controller) {
-			stopStationPlayback();
-			const acquired = player.acquireAudioLease();
+			const acquired = player.acquireAudioLease('party', { deferred: true });
 			if (!acquired) {
 				this.error = 'The player is busy. Try again in a moment.';
 				return;
@@ -1037,6 +1073,13 @@ class PartySessionStore {
 			this.controller = attachPartyAudio(acquired.audio, {
 				roomId: room.id,
 				resolve: (entryId, positionMs, signal) => this.resolveAudio(entryId, positionMs, signal),
+				beforeSwap: () => {
+					// Release a station lease only at the instant the party
+					// stream replaces it, so Radio keeps playing while the
+					// party plan resolves.
+					if (player.leaseMode === 'station') stopStationPlayback();
+					this.lease?.activate();
+				},
 				onStateChange: (state) => (this.audioState = state),
 				onEnded: (end) => this.endedHint(end)
 			});

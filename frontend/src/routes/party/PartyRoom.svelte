@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import RouteSkeleton from '#lib/components/RouteSkeleton.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 	import Switch from '#lib/components/Switch.svelte';
 	import { network } from '#lib/state/network.svelte.ts';
@@ -584,16 +585,7 @@
 		</div>
 	</section>
 {:else if screen === 'opening'}
-	<section class="opening" aria-busy="true" aria-live="polite">
-		<p class="sr-only">Opening party…</p>
-		<div class="opening-card">
-			<div class="skeleton opening-art"></div>
-			<div class="opening-lines">
-				<div class="skeleton line short"></div>
-				<div class="skeleton line long"></div>
-			</div>
-		</div>
-	</section>
+	<RouteSkeleton kind="party" label="Opening party…" />
 {:else if room}
 	<div class="party-hub">
 		<p class="sr-only" aria-live="polite">{announcement}</p>
@@ -880,7 +872,7 @@
 		grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
 		gap: var(--space-4);
 	}
-	.lobby-card, .hub-card, .invite-card, .state-card, .opening-card {
+	.lobby-card, .hub-card, .invite-card, .state-card {
 		display: grid;
 		align-content: start;
 		gap: var(--space-3);
@@ -964,12 +956,6 @@
 	.state-card .actions { grid-column: 1 / -1; }
 	.state-mark { display: grid; place-items: center; width: var(--control); height: var(--control); border-radius: 50%; background: var(--surface-raised); }
 	.state-copy h1 { margin: 0 0 var(--space-2); font-size: 1.2rem; }
-	.opening-card { grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; }
-	.opening-art { aspect-ratio: 1; border-radius: var(--radius-sm); }
-	.opening-lines { display: grid; gap: var(--space-2); }
-	.skeleton { background: var(--surface-raised); border-radius: var(--radius-sm); }
-	.line { height: 0.9rem; }
-	.line.short { width: 45%; }
 	.people-card :global(.people-section) { padding: 0; border: 0; background: transparent; }
 	@media (width < 600px) {
 		.lobby-card, .hub-card { padding: var(--space-3); }

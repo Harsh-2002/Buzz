@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 	import { isolateName } from '#lib/state/guest-name.ts';
 	import { partySession } from '#lib/state/party-session.svelte.ts';
 	import {
@@ -163,7 +164,22 @@
 	</header>
 
 	{#if room.host && partySession.joined === null}
-		<p class="hint" role="status">Loading…</p>
+		<ul class="people people-skeleton" role="status" aria-busy="true" aria-label="Loading people…">
+			{#each room.members as member, index (member.id)}
+				<li class="member person" aria-hidden="true">
+					<Skeleton class="avatar-skeleton" width="40px" height="40px" radius="50%" />
+					<div class="member-copy">
+						<Skeleton
+							width={`${Math.min(58, 28 + room.members.length * 4 + (index % 3) * 6)}%`}
+							height="0.95rem"
+							radius="var(--radius-pill)"
+						/>
+						<Skeleton width={`${34 + (index % 2) * 8}%`} height="0.7rem" radius="var(--radius-pill)" />
+					</div>
+				</li>
+			{/each}
+		</ul>
+		<span class="sr-only" role="status">Loading people…</span>
 	{:else}
 		<ul class="people">
 			{#each room.members as member (member.id)}
@@ -332,6 +348,10 @@
 
 	.people {
 		display: grid;
+	}
+
+	.people-skeleton .member {
+		align-items: center;
 	}
 
 	.member {

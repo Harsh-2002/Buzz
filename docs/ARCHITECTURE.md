@@ -23,6 +23,14 @@ off Radio joins the same live station, preserves local paused/playing intent,
 and uses target playback confirmation before releasing the source. Never send
 a station track ID through personal queue or Party playlist operations.
 
+One station track may be at most 20 minutes (the normalized rendition is capped
+at 32 MiB, comfortably inside the 512 MiB service budget). This keeps long DJ
+mixes out of both scheduler rounds and frozen fallback lists. A rendition that
+still cannot be prepared (bad encoding, empty stream, or over-limit metadata)
+is suppressed and its entry invalidated so the locked fallback plays instead of
+retrying the same slot forever; startup recovery applies the same rule to an
+already-planned slot.
+
 Treat sharing the live station with a Party as a station source. Keep station
 voting and the live program separate from Party transport; Party members can
 listen or stop without changing the global station. Preserve ordinary Party
@@ -349,6 +357,16 @@ touch only what it changed. The rules, enforced by the `no-flicker` specs:
   show yet (first load). No skeleton, spinner, or `aria-busy` appears over
   content that already exists. Artwork cells never clear a cover whose
   source and account are unchanged, whatever their parents re-render.
+- **Skeleton loading before content.** When there is nothing to show yet
+  (session connect, Radio connect, Playlist opening, Party opening/people
+  list, Search suggestions, Related songs, and route data taking more than a
+  short beat), the page renders a geometry-matched skeleton from the shared
+  `Skeleton` / `TrackRowsSkeleton` / `CardGridSkeleton` / `RouteSkeleton`
+  primitives with one polite status label. The palette-derived sheen follows
+  every theme (including public Radio), switches off under reduced motion and
+  forced colors, and never replaces content that already exists. Route
+  skeletons are destination-aware (`routeSkeletonKind`) and stay out of the
+  way of projection-building and Search's keep-previous-results rule.
 - **Live events patch, they do not reload.** A `BroadcastChannel` message
   (a like, a playlist change, a queue write in another tab) updates the
   affected store entries in place. A route re-read follows only when the
@@ -1583,13 +1601,21 @@ volume and menu keep their own behaviour); on `/now-playing` it does nothing.
   while `player.lockedByParty` gates personal play actions by permission.
   Shuffle/repeat are inert in a party; playback controls follow
   `settings.membersCanControl`, adding follows `membersCanAdd` (host always
-  allowed). Entering a queue party pauses any hidden personal stream or
-  station; shuffling and playing a library collection from Radio preempts the
-  station and starts the device's listener. The Party lease ignores personal
-  queue edits, restores the saved personal queue and flags on release, and
-  never sends the personal play context to guests. When the host ends the
-  room, its shared queue is adopted back into the host's personal player at
-  the same anchor (paused stays paused).
+  allowed). Opening a queue party without listening pauses any hidden
+  personal stream or station. Starting (lobby, Player menu or Play on) or
+  joining a party keeps the current song or station audible while the party
+  stream plan resolves, then swaps the single element through a deferred lease
+  (`acquireAudioLease(..., { deferred: true })`); a failed plan abandons the
+  lease and leaves the previous audio untouched. Shuffling and playing a
+  library collection from Radio preempts the station and starts the device's
+  listener. The Party lease ignores personal queue edits, restores the saved
+  personal queue and flags on release, and never sends the personal play
+  context to guests. When the host ends a room, the shared queue is adopted
+  back into the host's personal player at the same anchor: the personal stream
+  is negotiated while the party audio still plays (`prepareQueueHandoff`) and
+  committed synchronously after release, with paused staying paused. Ending a
+  Radio-sourced party returns the adopted station output to ordinary personal
+  Radio without restarting the stream.
 
 ### Playlists (desktop phase)
 

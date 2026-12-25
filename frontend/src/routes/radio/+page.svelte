@@ -10,6 +10,7 @@
 	import { player as musicPlayer } from '#lib/state/player.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { stationAvailability } from '#lib/state/station-availability.svelte.ts';
+	import RouteSkeleton from '#lib/components/RouteSkeleton.svelte';
 	import RadioArtwork from '#lib/radio/RadioArtwork.svelte';
 	import { RadioVisualizer } from '#lib/radio/player/visualizer.svelte.ts';
 
@@ -160,7 +161,7 @@
 			{/if}
 		</section>
 	{:else if !radio.snapshot}
-		<p class="empty muted" role="status">Connecting to Radio…</p>
+		<RouteSkeleton kind="radio" heading={false} label="Connecting to Radio…" />
 	{:else}
 		<div class="station">
 			<section class="stage" aria-labelledby="radio-track">
@@ -338,6 +339,7 @@
 	.signal.on-air { color: var(--ink); }
 	.signal.on-air::before { background: var(--accent); }
 	.empty { padding-block: var(--space-6); text-align: center; }
+	:global(.route-skeleton.kind-radio) { max-inline-size: 57rem; }
 	.empty h2 { margin-block-end: var(--space-2); }
 	.empty p { margin-block-end: var(--space-4); }
 	.connection {

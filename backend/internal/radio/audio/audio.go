@@ -9,9 +9,10 @@ import (
 
 const (
 	// MaxRenditionBytes bounds one normalized Jellyfin rendition fetched into
-	// memory for playout. Long mixes are valid station material; 96 MiB covers
-	// roughly 83 minutes at the 160 kbps normalization target.
-	MaxRenditionBytes = 96 << 20
+	// memory for playout. The station accepts tracks up to 20 minutes
+	// (~24 MB at the 160 kbps normalization target), so 32 MiB leaves room for
+	// encoder overhead without risking the 512 MiB production memory limit.
+	MaxRenditionBytes = 32 << 20
 	// StationSampleRate is the shared station clock rate.
 	StationSampleRate = 44100
 	// AACFrameSamples is one AAC-LC frame.

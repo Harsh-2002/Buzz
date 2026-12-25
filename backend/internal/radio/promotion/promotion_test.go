@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Harsh-2002/Buzz/backend/internal/radio/eligibility"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/store"
 )
 
@@ -206,6 +207,33 @@ func TestPromotionNoVotesUsesRankAndFallback(t *testing.T) {
 	}
 	if published != planned {
 		t.Errorf("fallback event announced %q, want %q", published, planned)
+	}
+}
+
+func TestPromotionSkipsOverlongTrack(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.store.SQL().Exec(
+		"UPDATE tracks SET runtime_ms = ? WHERE id = 't2'", eligibility.MaxTrackRuntimeMS+1); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Promote(ctx, f.store, "epoch", f.now.UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.WinnerEntryID != "e3" {
+		t.Fatalf("winner = %s, want e3", result.WinnerEntryID)
+	}
+	if _, err := f.store.SQL().Exec(
+		"UPDATE tracks SET runtime_ms = ? WHERE id = 't3'", eligibility.MaxTrackRuntimeMS+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SQL().Exec(
+		"UPDATE tracks SET suppressed_at_ms = ? WHERE id = 't2'", f.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fallback(ctx, f.store, "epoch", result.PlannedSlotID, f.now.UnixMilli()); !errors.Is(err, ErrNoEligible) {
+		t.Fatalf("fallback error = %v, want ErrNoEligible", err)
 	}
 }
 

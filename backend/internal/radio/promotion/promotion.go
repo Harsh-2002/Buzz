@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Harsh-2002/Buzz/backend/internal/radio/eligibility"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/store"
 )
 
@@ -354,7 +355,7 @@ func loadEntries(ctx context.Context, tx *sql.Tx, roundID string, current slotRo
 		}
 		entry.Active = active == 1
 		entry.Suppressed = suppressed.Valid
-		entry.Eligible = entry.Active && !entry.Suppressed && entry.RuntimeMS > 0 &&
+		entry.Eligible = entry.Active && !entry.Suppressed && eligibility.Playable(entry.RuntimeMS) &&
 			entry.MediaRevision != "" && !used[entry.ID] && entry.ID != current.EntryID.String
 		out = append(out, entry)
 	}
@@ -700,7 +701,7 @@ func Fallback(ctx context.Context, st *store.Store, epoch, plannedSlotID string,
 			if err != nil {
 				return fmt.Errorf("promotion: fallback entry: %w", err)
 			}
-			if active != 1 || suppressed.Valid || winner.RuntimeMS <= 0 || winner.MediaRevision == "" {
+			if active != 1 || suppressed.Valid || !eligibility.Playable(winner.RuntimeMS) || winner.MediaRevision == "" {
 				continue
 			}
 			duration := winner.RuntimeMS * 44100 / 1000

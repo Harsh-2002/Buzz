@@ -21,6 +21,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/Harsh-2002/Buzz/backend/internal/radio/eligibility"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/store"
 )
 
@@ -225,7 +226,7 @@ func (s *Service) waitingPicks(ctx context.Context, epoch string, nowMS int64, b
 	}
 	available := make(map[string]candidate, len(tracks))
 	for _, track := range tracks {
-		if track.Active && !track.Suppressed && track.RuntimeMS > 0 && track.MediaRevision != "" && !excluded[track.ID] {
+		if track.Active && !track.Suppressed && eligibility.Playable(track.RuntimeMS) && track.MediaRevision != "" && !excluded[track.ID] {
 			available[track.ID] = track
 		}
 	}
@@ -537,7 +538,7 @@ func selectCandidates(tracks []candidate, excluded map[string]bool, artistLast, 
 	block := blockAt(now)
 	all := make([]candidate, 0, len(tracks))
 	for _, track := range tracks {
-		if !track.Active || track.Suppressed || track.RuntimeMS <= 0 || excluded[track.ID] {
+		if !track.Active || track.Suppressed || !eligibility.Playable(track.RuntimeMS) || excluded[track.ID] {
 			continue
 		}
 		track.Tier = cooldownTier(track, artistLast, albumLast, nowMS)
@@ -565,7 +566,7 @@ func selectCandidates(tracks []candidate, excluded map[string]bool, artistLast, 
 		// A one-track (or fully excluded) library may still use its sole
 		// playable track after the previous round expired.
 		for _, track := range tracks {
-			if !track.Active || track.Suppressed || track.RuntimeMS <= 0 || !excluded[track.ID] {
+			if !track.Active || track.Suppressed || !eligibility.Playable(track.RuntimeMS) || !excluded[track.ID] {
 				continue
 			}
 			track.Tier = len(cooldownProfiles)

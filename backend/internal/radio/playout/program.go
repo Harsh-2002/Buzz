@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/audio"
+	"github.com/Harsh-2002/Buzz/backend/internal/radio/eligibility"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/jellyfin"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/promotion"
 )
@@ -248,6 +249,9 @@ func (e *Engine) nextEntry(ctx context.Context, roundID string, rank int) (*entr
 }
 
 func (e *Engine) fetchProgram(ctx context.Context, input programInput) (*program, error) {
+	if !eligibility.Playable(input.RuntimeMS) {
+		return nil, fmt.Errorf("%w: runtime %d ms is outside the station limit", errUnusableProgram, input.RuntimeMS)
+	}
 	fetchCtx, cancel := context.WithTimeout(ctx, e.fetchTimeout)
 	defer cancel()
 	body, err := e.fetcher.Fetch(fetchCtx, audio.ProfileAAC, input.JellyfinID)
@@ -359,5 +363,5 @@ func (e *Engine) programEligible(ctx context.Context, prog *program) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return active == 1 && !suppressed.Valid && !invalidated.Valid && runtimeMS > 0, nil
+	return active == 1 && !suppressed.Valid && !invalidated.Valid && eligibility.Playable(runtimeMS), nil
 }

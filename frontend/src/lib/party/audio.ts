@@ -65,6 +65,8 @@ interface PartySource {
 	started: boolean;
 	loading: AbortController | null;
 	generation: number;
+	/** True once this controller has replaced the element's source. */
+	swapped: boolean;
 }
 
 function sameAnchor(left: PartyPlayback, right: PartyPlayback): boolean {
@@ -111,6 +113,13 @@ export function attachPartyAudio(
 		 */
 		onEnded?: (end: PartyAudioEnd) => boolean | void;
 		onHostEnded?: (end: PartyAudioEnd) => boolean | void;
+		/**
+		 * Called synchronously just before the first replacement source is
+		 * installed, or before a source swap. The room lease commits ownership
+		 * here so the old audible source keeps playing while the stream plan
+		 * is resolved.
+		 */
+		beforeSwap?: () => void;
 		/** Monotonic clock override for tests; defaults to performance.now. */
 		now?: () => number;
 	}
@@ -157,6 +166,15 @@ export function attachPartyAudio(
 		audio.load();
 	}
 
+	/** Drop this controller's source without touching whatever is audible. */
+	function abandonSource(): void {
+		if (!source) return;
+		source.loading?.abort();
+		source.playAttempt = null;
+		source.started = false;
+		source = null;
+	}
+
 	function currentResource(current: PartySource): boolean {
 		return source === current && audio.getAttribute('src') === current.path &&
 			audio.currentSrc === audio.src;
@@ -181,7 +199,8 @@ export function attachPartyAudio(
 		blocked = autoplayBlocked;
 		failedEntry = autoplayBlocked ? null : current.entryId;
 		pendingEnd = null;
-		clearSource();
+		if (current.swapped) clearSource();
+		else abandonSource();
 		setState(autoplayBlocked ? 'blocked' : 'error');
 	}
 
@@ -221,16 +240,18 @@ export function attachPartyAudio(
 	function startLoad(current: PartySource): void {
 		if (!authoritative) return;
 		const position = projectedPosition();
-		stopPlaying(current);
 		current.loading?.abort();
 		const controller = new AbortController();
 		current.loading = controller;
 		const generation = ++current.generation;
+		// Keep the currently audible element untouched while the replacement
+		// plan resolves. Personal playback, Radio, or the previous party track
+		// continues until the swap below.
+		current.playAttempt = null;
+		current.started = false;
 		current.path = '';
 		current.basePositionMs = 0;
 		current.needsAlignment = true;
-		audio.removeAttribute('src');
-		audio.load();
 		setState('loading');
 		void Promise.resolve()
 			.then(() => options.resolve(current.entryId, position, controller.signal))
@@ -238,10 +259,13 @@ export function attachPartyAudio(
 				(plan) => {
 					if (source !== current || current.generation !== generation || controller.signal.aborted) return;
 					current.loading = null;
+					options.beforeSwap?.();
 					current.mode = plan.mode;
 					current.path = plan.streamUrl;
 					current.basePositionMs = plan.mode === 'progressive' ? plan.basePositionMs : 0;
 					current.needsAlignment = true;
+					current.swapped = true;
+					audio.pause();
 					audio.src = plan.streamUrl;
 					audio.load();
 					if (!authoritative) return;
@@ -258,7 +282,8 @@ export function attachPartyAudio(
 					if (error instanceof PartyAudioUnavailableError) {
 						failedEntry = current.entryId;
 						pendingEnd = null;
-						clearSource();
+						if (current.swapped) clearSource();
+						else abandonSource();
 						setState('unavailable');
 						return;
 					}
@@ -314,7 +339,23 @@ export function attachPartyAudio(
 			setState(entryId ? 'missing' : 'waiting');
 			return;
 		}
-		if (source && source.entryId !== entryId) clearSource();
+		if (source && source.entryId !== entryId) {
+			if (!playing) {
+				clearSource();
+			} else {
+				// Reuse the source while the old track finishes audibly. The
+				// replacement swaps in when its plan resolves.
+				source.loading?.abort();
+				source.loading = null;
+				source.entryId = entryId;
+				source.path = '';
+				source.basePositionMs = 0;
+				source.playAttempt = null;
+				source.started = false;
+				source.needsAlignment = true;
+				source.generation += 1;
+			}
+		}
 		if (!playing && !source) {
 			setState('waiting');
 			return;
@@ -330,7 +371,7 @@ export function attachPartyAudio(
 			}
 			source = {
 				entryId, mode: 'direct', path: '', basePositionMs: 0, needsAlignment: true,
-				playAttempt: null, started: false, loading: null, generation: 0
+				playAttempt: null, started: false, loading: null, generation: 0, swapped: false
 			};
 			startLoad(source);
 			return;

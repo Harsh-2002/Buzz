@@ -74,10 +74,10 @@ func (e *Engine) collectNext(ctx context.Context, current *program) {
 	}
 	if result.err != nil {
 		switch {
-		case isMissingTrack(result.err) && job.input.EntryID != "":
-			e.replaceInvalidNext(ctx, current, job.input, false)
-		case isUnusableProgram(result.err) && job.input.EntryID != "":
+		case isUnusableProgram(result.err):
 			e.replaceInvalidNext(ctx, current, job.input, true)
+		case isMissingTrack(result.err):
+			e.replaceInvalidNext(ctx, current, job.input, false)
 		default:
 			e.retryNext(result.err)
 		}
@@ -126,13 +126,31 @@ func (e *Engine) replaceInvalidNext(
 		e.retryNext(err)
 		return
 	}
-	if input.SlotID == "" || input.SlotID != e.lockedNextID {
-		// An unlocked candidate: invalidation makes nextInput choose another
-		// entry, so request it again instead of waiting on the old failure.
+	if input.SlotID == "" || input.EntryID == "" || input.SlotID != e.lockedNextID {
+		// An unlocked candidate or planned slot: abort the planned slot (when
+		// present) and re-run selection/fallback instead of waiting on it. For
+		// an unlocked planned slot, invalidation alone left the slot pointing at
+		// the bad track and nextInput returned the same failure forever.
+		if input.SlotID != "" {
+			if _, err := e.store.SQL().ExecContext(ctx,
+				"UPDATE slots SET state = 'aborted' WHERE id = ? AND state = 'planned'", input.SlotID); err != nil {
+				e.retryNext(err)
+				return
+			}
+		}
 		e.requestNext(ctx, current)
 		return
 	}
 	if _, err := promotion.Fallback(ctx, e.store, e.epoch, input.SlotID, now); errors.Is(err, promotion.ErrNoEligible) {
+		if err := e.clearNext(ctx, current, input.SlotID, now); err != nil {
+			e.retryNext(err)
+			return
+		}
+		e.mu.Lock()
+		e.noNext = true
+		e.lockedNextID = ""
+		e.mu.Unlock()
+	} else if errors.Is(err, promotion.ErrNoCurrent) {
 		if err := e.clearNext(ctx, current, input.SlotID, now); err != nil {
 			e.retryNext(err)
 			return

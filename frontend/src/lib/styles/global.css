@@ -681,9 +681,34 @@ html .search-form:focus-within {
 	font-size: 0.9rem;
 }
 
+/* One skeleton language for every loading surface: a quiet palette-derived
+   base with a slow light sweep. Components own only the geometry. */
 .skeleton {
-	background: var(--surface);
+	--skeleton-base: color-mix(in oklab, var(--surface-raised) 88%, var(--ink) 5%);
+	--skeleton-shine: color-mix(in oklab, var(--surface-raised) 70%, var(--ink) 16%);
+	display: block;
+	max-width: 100%;
 	border-radius: var(--radius-sm);
+	background-color: var(--skeleton-base);
+	background-image: linear-gradient(
+		105deg,
+		transparent 24%,
+		var(--skeleton-shine) 48%,
+		transparent 72%
+	);
+	background-size: 240% 100%;
+	background-position: 180% 0;
+	color: transparent;
+	pointer-events: none;
+	user-select: none;
+}
+
+@media (forced-colors: active) {
+	.skeleton {
+		background: Canvas;
+		border: 1px solid CanvasText;
+		forced-color-adjust: none;
+	}
 }
 
 /* ---- Shared layout utilities -------------------------------------------
@@ -967,17 +992,22 @@ html .search-form:focus-within {
 	}
 
 	.skeleton {
-		animation: skeleton-breathe 1.8s var(--ease-soft) infinite;
+		animation: skeleton-sheen 1.9s var(--ease-soft) infinite;
 	}
 }
 
-@keyframes skeleton-breathe {
-	0%,
-	100% {
-		opacity: 0.55;
+@keyframes skeleton-sheen {
+	from {
+		background-position: 180% 0;
 	}
-	50% {
-		opacity: 0.9;
+	to {
+		background-position: -80% 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.skeleton {
+		background-image: none;
 	}
 }
 

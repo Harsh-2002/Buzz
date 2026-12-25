@@ -542,3 +542,40 @@ test('a Party host can listen to Radio and switch back to the queue', async ({ p
 	await expect(page.getByRole('region', { name: 'Radio player' })).toHaveCount(0);
 	await expect(page.locator('.party-hub')).toBeVisible();
 });
+
+test('ending a Radio party leaves the station playing as personal Radio', async ({ page }) => {
+	test.skip(!isComposed, 'Requires the integrated station enabled in the Go service.');
+	const fixture = await wireStation(page);
+	await page.route(`${api}/availability`, (route) =>
+		route.fulfill({ json: { enabled: true, public: false } })
+	);
+	await page.goto('/setup');
+	await page.getByLabel('Username').fill(e2eUsername);
+	await page.getByLabel('Password').fill(e2ePassword);
+	await page.getByRole('button', { name: 'Sign in' }).click();
+	await page.waitForURL('/');
+	await page.goto('/party');
+	await page.getByLabel('Party name').fill('Radio handoff');
+	await page.getByRole('button', { name: 'Start a party', exact: true }).click();
+	await expect(page.locator('.party-hub')).toBeVisible();
+	await page.getByRole('button', { name: 'Switch to Live Radio' }).click();
+	await expect(page.getByRole('button', { name: 'Switch to queue' })).toBeVisible();
+	const partyPlayer = page.getByRole('region', { name: 'Radio player', exact: true });
+	await expect(partyPlayer).toBeVisible();
+	await partyPlayer.locator('.play').click();
+	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
+	await expect.poll(() => page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+	await page.getByRole('button', { name: 'End party', exact: true }).click();
+	await page.getByRole('button', { name: 'End party for everyone', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+	// The station stays audible without a pause or restart and is ordinary
+	// personal Radio again.
+	await expect(partyPlayer).toBeVisible();
+	expect(await page.evaluate(() => document.querySelector('audio')?.paused)).toBe(false);
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Radio', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Radio' })).toBeVisible();
+	await expect(page.getByText('Party is using this player.')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeEnabled();
+	await expect.poll(() => fixture.presence.at(-1)).toBe(true);
+	expect(fixture.negotiations()).toBe(1);
+});

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Harsh-2002/Buzz/backend/internal/radio/eligibility"
 	"github.com/Harsh-2002/Buzz/backend/internal/radio/store"
 )
 
@@ -88,6 +89,21 @@ func insertLibrary(t *testing.T, st *store.Store, count int) []string {
 			240_000)
 	}
 	return ids
+}
+
+func TestSchedulerExcludesOverlongTracks(t *testing.T) {
+	now := time.Now()
+	service, st, _ := newSchedulerEnv(t, &now)
+	ctx := context.Background()
+	insertTrack(t, st, "trk_long", "Long Mix", "Long Artist", "Long Album", "pop", eligibility.MaxTrackRuntimeMS+1)
+	insertTrack(t, st, "trk_ok", "Normal", "Normal Artist", "Normal Album", "pop", 240_000)
+	result, err := service.Ensure(ctx, "test-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Entries) != 1 || result.Entries[0].TrackID != "trk_ok" {
+		t.Fatalf("entries = %+v, want only trk_ok", result.Entries)
+	}
 }
 
 func TestWaitingBallotsCarryThroughHandoff(t *testing.T) {
